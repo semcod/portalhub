@@ -124,6 +124,18 @@ ekranu z lokalnego cache:
 Stan cache: `GET /api/thumbs` (`wellmanifest.portalhub/thumbs/v1`) → dla każdego
 URL `state` (`fresh`/`stale`/`missing`/`disabled`), `ageSeconds`, `ttlSeconds`.
 
+### Dostęp: co wolno z sieci lokalnej
+
+Strona jest zwykle otwierana jako `http://<lan-ip>:18880/`, więc bramki są dwie:
+
+| Bramka | Kto przechodzi | Czego dotyczy |
+| --- | --- | --- |
+| `_local_client()` | loopback **i** prefiksy lokalne (`192.168.*`, `10.*`, `100.*`, `172.*`) lub token | miniatury (`/api/thumbs/capture`), alerty (`/api/alerts/test|check|config`) |
+| `_control_allowed()` | tylko loopback lub `X-Portalhub-Token` | akcje usług (`/api/services/action`), zwalnianie grup, `/api/portal/control`, boot/cron |
+
+Czyli z telefonu w LAN obejrzysz podglądy i wyślesz test powiadomienia, ale **nie
+zatrzymasz usługi** — to zostaje na hoście (albo wymaga tokenu / `PORTALHUB_CONTROL=any`).
+
 ### Alerty zasobów: głos, pulpit, e-mail
 
 Gdy progi zasobów są przekroczone, PortalHub **mówi**, pokazuje powiadomienie

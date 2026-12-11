@@ -367,3 +367,49 @@ def test_catalog_rows_can_be_grouped_by_category_family_or_status():
     for option in ("['category','kategoria']", "['family','rodzina produktu']", "['status','status']"):
         assert option in html, option
     assert "DS.svc&&DS.svc.group" in html
+
+
+def test_escape_closes_the_gallery_before_clearing_the_filter():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    # one document-level handler: gallery first, then the global filter
+    assert "if(lb&&lb.classList.contains('on')){closeGallery();return}" in html
+    assert "Esc clears the global filter too, not only while the search box has focus" in html
+    assert "qEl.dispatchEvent(new Event('input'))" in html
+
+
+def test_thumbnails_and_alerts_reach_a_lan_browser_but_control_does_not():
+    import inspect
+
+    from portalhub import server
+
+    src = inspect.getsource(server.Handler)
+    # a page opened as http://<lan-ip>:18880/ must still be able to preview and alert
+    assert "def _local_client(self) -> bool:" in src
+    assert "startswith(LOCAL_PREFIXES)" in src
+    for route in ('"/api/thumbs/capture"', '"/api/alerts/test"', '"/api/alerts/check"'):
+        idx = src.index("startswith(%s)" % route)
+        assert "_local_client()" in src[idx:idx + 220], route
+    # destructive actions stay on loopback
+    for route in ('"/api/services/action"', '"/api/resources/release"'):
+        idx = src.index("startswith(%s)" % route)
+        assert "_control_allowed()" in src[idx:idx + 260], route
+
+
+def test_missing_thumbnails_do_not_flood_the_console_with_404s():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    # the image is only rendered once the cache actually has it
+    assert "const thumbKnown=r=>" in html
+    assert "(thumbKnown(r)?`<img class=\"thumb\"" in html
+    assert "▣ podgląd</button>`" in html
+
+
+def test_pause_is_visible_immediately():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    assert "if(st)st.textContent='wstrzymane (❚❚ Pauza)'" in html
+    assert "auto-odświeżanie wstrzymane" in html

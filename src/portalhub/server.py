@@ -1199,6 +1199,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, "text/html; charset=utf-8", INDEX_HTML)
 
     def _control_allowed(self) -> bool:
+        """Destructive control stays on loopback (or a token)."""
         token = os.environ.get("PORTALHUB_TOKEN", "")
         if token:
             return hmac.compare_digest(self.headers.get("X-Portalhub-Token", ""), token)
@@ -1206,6 +1207,18 @@ class Handler(BaseHTTPRequestHandler):
             return True
         host = self.client_address[0]
         return host.startswith("127.") or host == "::1"
+
+    def _local_client(self) -> bool:
+        """Thumbnails and alerts are served to any local-network browser.
+
+        The page is normally opened as ``http://<lan-ip>:18880/``, so a strict
+        loopback gate would silently break every preview and every alert button
+        there. These handlers only act on local URLs and on local notifications.
+        """
+        token = os.environ.get("PORTALHUB_TOKEN", "")
+        if token:
+            return hmac.compare_digest(self.headers.get("X-Portalhub-Token", ""), token)
+        return self.client_address[0].startswith(LOCAL_PREFIXES) or self.client_address[0] == "::1"
 
     def do_POST(self):  # noqa: N802 - http.server API
         length = int(self.headers.get("Content-Length") or 0)
@@ -1241,7 +1254,7 @@ class Handler(BaseHTTPRequestHandler):
                        json.dumps(body, ensure_ascii=False))
             return
         if self.path.startswith("/api/alerts/config"):
-            if not self._control_allowed():
+            if not self._local_client():
                 self._send(403, "application/json", json.dumps({"ok": False, "error": "control denied"}))
                 return
             cfg = notify.save_config(payload.get("patch") or payload or {})
@@ -1250,7 +1263,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, "application/json", json.dumps(body, ensure_ascii=False))
             return
         if self.path.startswith("/api/alerts/test"):
-            if not self._control_allowed():
+            if not self._local_client():
                 self._send(403, "application/json", json.dumps({"ok": False, "error": "control denied"}))
                 return
             alert = {"code": "test", "title": "Test powiadomienia PortalHub",
@@ -1263,7 +1276,7 @@ class Handler(BaseHTTPRequestHandler):
                                                            ensure_ascii=False))
             return
         if self.path.startswith("/api/alerts/check"):
-            if not self._control_allowed():
+            if not self._local_client():
                 self._send(403, "application/json", json.dumps({"ok": False, "error": "control denied"}))
                 return
             body = notify.check(cached("system", STATE_TTL, system_state),
@@ -1271,7 +1284,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, "application/json", json.dumps(body, ensure_ascii=False))
             return
         if self.path.startswith("/api/thumbs/capture"):
-            if not self._control_allowed():
+            if not self._local_client():
                 self._send(403, "application/json", json.dumps({"ok": False, "error": "control denied"}))
                 return
             result = capture_one(str(payload.get("url") or ""))
@@ -1408,6 +1421,7 @@ img.thumb:hover{border-color:var(--acc)}
 .lb-card.wide{grid-column:1/-1}
 .lb-card img{display:block;width:100%;height:auto;max-height:46vh;object-fit:cover;object-position:top left;background:#0f1620;cursor:zoom-out}
 .lb-card.wide img{max-height:72vh;cursor:zoom-in}
+.lb-missing{padding:26px 12px;text-align:center;color:var(--dim);font-size:12px;background:#0f1620;min-height:150px;display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:center}
 .lb-line{display:flex;gap:8px;align-items:center;padding:7px 10px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lb-line .dot{margin-top:0}
 .lb-line a{color:var(--acc);text-decoration:none;flex:0 0 auto}
@@ -1489,7 +1503,9 @@ const LAST={};const ALLOW={};
 let PAUSED=false;try{PAUSED=localStorage.getItem('ph.paused')==='1'}catch(e){}
 function setPaused(v){PAUSED=!!v;try{localStorage.setItem('ph.paused',PAUSED?'1':'0')}catch(e){}
   const b=document.getElementById('pause');if(b){b.classList.toggle('on',PAUSED);b.textContent=PAUSED?'▶ Wznów':'❚❚ Pauza'}
-  if(!PAUSED)load();}
+  const st=document.getElementById('stamp'),cd=document.getElementById('cadence');
+  if(PAUSED){if(st)st.textContent='wstrzymane (❚❚ Pauza)';if(cd)cd.textContent='auto-odświeżanie wstrzymane'}
+  else{if(st)st.textContent='wznawiam…';load()}}
 function ensureEl(id,cls){let n=document.getElementById(id);
   if(!n){n=document.createElement('div');n.id=id;if(cls)n.className=cls;document.getElementById('app').appendChild(n)}
   return n}
@@ -1560,7 +1576,7 @@ function render(){
     {key:'actions',label:'Akcje',html:r=>svcAcciones(r)},
     {key:'links',label:'Otwórz',html:r=>{const us=r.urls||[];if(!us.length)return '—';const rest=us.slice(1);
       return `<a href="${esc(us[0].url)}" target="_blank" rel="noreferrer">${esc(us[0].label)}</a>`+(rest.length?` <details><summary class="meta">+${rest.length}</summary>${rest.map(u=>`<a href="${esc(u.url)}" target="_blank" rel="noreferrer">${esc(u.label)}</a>`).join('')}</details>`:'')}},
-    {key:'thumb',label:'Podgląd',html:r=>r.thumb&&r.thumb.key?`<img class="thumb" loading="lazy" alt="podgląd ${esc(r.name)}" title="Kliknij, aby powiększyć (siatka 2 kolumn)" src="/thumb/${esc(r.thumb.key)}.png" data-url="${esc(r.thumb.url)}" onclick="openGallery('${esc(r.thumb.key)}')" onerror="thumbAsk(this)">`:'—'}];
+    {key:'thumb',label:'Podgląd',html:r=>!r.thumb||!r.thumb.key?'—':(thumbKnown(r)?`<img class="thumb" loading="lazy" alt="podgląd ${esc(r.name)}" title="Kliknij, aby powiększyć (siatka 2 kolumn)" src="/thumb/${esc(r.thumb.key)}.png" data-url="${esc(r.thumb.url)}" onclick="openGallery('${esc(r.thumb.key)}')" onerror="thumbAsk(this)">`:`<button class="thumb-ask" data-url="${esc(r.thumb.url)}" onclick="thumbAsk(this)" title="Pobierz podgląd (cache 10 min)">▣ podgląd</button>`)}];
   const svcAll=(state.services&&state.services.rows)||[];
   const svcCats=(state.services&&state.services.categories)||[];
   const svcSel=(DS.svc&&DS.svc.cat)||'';
@@ -1750,6 +1766,7 @@ function dsRender(key,title,rows,cols,opts){opts=opts||{};const st=DS[key]||{};i
   return `<section class="ds" id="ds-${key}"><div class="ds-head"><b>${esc(title)}</b><span class="badge" title="rekordy">${rows.length}</span>${status}${frozen?'<span class="badge warn" title="sekcja zamrożona — dane nie odświeżają się">zamrożona</span>':''}<span class="ds-actions">${switcher}<button class="fz${frozen?' on':''}" title="${frozen?'Wznów odświeżanie tej sekcji':'Zamróź tę sekcję (bez odświeżania)'}" onclick="dsFreeze('${key}')">${frozen?'▶':'❚❚'}</button><button class="x" title="Zamknij tę sekcję" onclick="dsClose('${key}')">✕</button></span></div><div class="ds-body">${toolbar}${body}</div></section>`;}
 const THUMB_ASKED={};
 let THUMBS={};
+const thumbKnown=r=>{const t=THUMBS[r.thumb.url]||{};return t.state==='fresh'||t.state==='stale'};
 let LBKEY='';
 function fmtAge(s){if(s==null)return '';const m=Math.round(s/60);if(s<90)return 'teraz';if(m<60)return m+' min temu';const h=Math.round(m/60);return h+' godz temu'}
 function lbRank(p){const t=THUMBS[p.thumb.url]||{};const st=t.state||'missing';return st==='fresh'?0:(st==='stale'?1:2)}
@@ -1773,7 +1790,8 @@ function drawGallery(){const grid=document.getElementById('lb-grid');if(!grid)re
   if(cnt)cnt.textContent=String(items.length);
   if(title)title.textContent=LBKEY?'Miniatura portalu':'Miniatury portali — siatka 2 kolumn';
   grid.innerHTML=items.map(p=>`<div class="lb-card${p.thumb.key===LBKEY?' on':''}${(DS.lb&&DS.lb.wide===p.thumb.key)?' wide':''}" data-key="${esc(p.thumb.key)}">
-      <img alt="podgląd ${esc(p.name)}" src="${lbThumbSrc(esc(p.thumb.key),p.thumb.url)}" data-url="${esc(p.thumb.url)}" onclick="lbZoom('${esc(p.thumb.key)}')" onerror="lbFail(this)">
+      ${thumbKnown(p)?`<img alt="podgląd ${esc(p.name)}" src="${lbThumbSrc(esc(p.thumb.key),p.thumb.url)}" data-url="${esc(p.thumb.url)}" onclick="lbZoom('${esc(p.thumb.key)}')" onerror="lbFail(this)">`
+        :`<div class="lb-missing">brak miniatury<div class="meta">${esc(p.thumb.url)}</div><button class="thumb-ask" onclick="lbAsk('${esc(p.thumb.url)}')">▣ pobierz podgląd</button></div>`}
       <div class="lb-line">${lbLine(p)} <a href="${esc(p.thumb.url)}" target="_blank" rel="noreferrer" title="otwórz stronę">▸ otwórz</a> <a href="#" onclick="lbAsk('${esc(p.thumb.url)}');return false" title="odśwież tę miniaturę">↻</a></div>
     </div>`).join('')||'<div class="empty">brak miniatur — uruchom podgląd w tabeli portali</div>';
   const target=grid.querySelector('.lb-card.on');if(target&&!LBKEY)target.scrollIntoView({block:'center'});}
@@ -1789,11 +1807,16 @@ function closeGallery(){const lb=document.getElementById('lb');lb.classList.remo
   document.body.style.overflow='';LBKEY=''}
 function refreshGallery(){fetch('/api/thumbs?capture=1').then(r=>r.json()).then(()=>{
   setTimeout(()=>{thumbRefresh().then(()=>drawGallery())},8000)}).catch(()=>{})}
-document.addEventListener('keydown',e=>{const lb=document.getElementById('lb');
-  if(lb&&lb.classList.contains('on')&&e.key==='Escape'){closeGallery()}});
-function thumbAsk(img){const url=img.getAttribute('data-url')||'';img.removeAttribute('onerror');
-  img.outerHTML=`<button class="thumb-ask" data-url="${esc(url)}" onclick="thumbAsk(this)">▣ podgląd</button>`;
-  thumbCapture(url);}
+document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;
+  const lb=document.getElementById('lb');
+  if(lb&&lb.classList.contains('on')){closeGallery();return}
+  // Esc clears the global filter too, not only while the search box has focus
+  if(q&&!/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)){
+    q='';qEl.value='';qEl.dispatchEvent(new Event('input'));render();loadResources()}});
+function thumbAsk(el){const url=el.getAttribute('data-url')||'';if(url)thumbCapture(url);
+  if(el.tagName!=='IMG'){setTimeout(()=>thumbRefresh().then(()=>render()),7000);return}
+  el.removeAttribute('onerror');
+  el.outerHTML=`<button class="thumb-ask" data-url="${esc(url)}" onclick="thumbAsk(this)" title="Pobierz podgląd (cache 10 min)">▣ podgląd</button>`;}
 async function thumbCapture(url){if(!url)return;const now=Date.now();
   if(THUMB_ASKED[url]&&now-THUMB_ASKED[url]<60000)return;THUMB_ASKED[url]=now;
   try{await fetch('/api/thumbs/capture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url})})}catch(e){}}
