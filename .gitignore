@@ -8,3 +8,4 @@ build/
 
 # Environment variables
 .env
+.governance/local-ci-publication.json

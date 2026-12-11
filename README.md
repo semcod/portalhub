@@ -82,3 +82,7 @@ goal -a -y        # testy + commit/tag/push + PyPI
 ## License
 
 Licensed under Apache-2.0.
+
+## Dokumentacja
+
+Zobacz [docs/README.md](docs/README.md) (wellmanifest.docs v2).
