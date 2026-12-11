@@ -413,3 +413,13 @@ def test_pause_is_visible_immediately():
     html = server.INDEX_HTML
     assert "if(st)st.textContent='wstrzymane (❚❚ Pauza)'" in html
     assert "auto-odświeżanie wstrzymane" in html
+
+
+def test_text_input_style_does_not_stretch_checkboxes():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    assert "input:not([type=checkbox]):not([type=radio]){" in html
+    assert "input[type=checkbox],input[type=radio]{width:15px" in html
+    # the old blanket rule would make every checkbox 240 px wide
+    assert "min-width:240px}" in html and "\ninput{background:#0f1620" not in html

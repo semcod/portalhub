@@ -1381,7 +1381,8 @@ INDEX_HTML = r"""<!doctype html>
 header{position:sticky;top:0;z-index:5;background:rgba(11,15,20,.94);border-bottom:1px solid var(--line);padding:14px 18px;backdrop-filter:blur(6px)}
 .hrow{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 h1{margin:0;font-size:20px;letter-spacing:.3px}.sub{color:var(--dim);font-size:12px;margin-top:2px}
-input{background:#0f1620;border:1px solid var(--line);color:var(--tx);border-radius:8px;padding:8px 12px;min-width:240px}
+input:not([type=checkbox]):not([type=radio]){background:#0f1620;border:1px solid var(--line);color:var(--tx);border-radius:8px;padding:8px 12px;min-width:240px}
+input[type=checkbox],input[type=radio]{width:15px;height:15px;min-width:0;padding:0;margin:0 2px 0 0;accent-color:var(--acc);vertical-align:middle;cursor:pointer}
 button{background:#1b2634;border:1px solid var(--line);color:var(--tx);border-radius:8px;padding:8px 12px;cursor:pointer}
 button:hover{border-color:var(--acc)}.stamp{color:var(--dim);font-size:12px}
 main{padding:18px;max-width:1500px;margin:0 auto}
