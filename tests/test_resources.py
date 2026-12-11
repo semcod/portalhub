@@ -347,15 +347,48 @@ def test_thumbnail_gallery_is_a_two_column_grid_with_one_line_meta():
     assert 'id="lb"' in html and 'id="lb-grid"' in html
     assert ".lb-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))" in html
     assert "function openGallery(" in html and "function closeGallery(" in html
-    assert "onclick=\"openGallery('${esc(r.thumb.key)}')\"" in html  # clicking a thumbnail opens it
+    assert "openGallery('${esc(r.thumb.key)}')" in html  # clicking a thumbnail opens it
     assert 'id="gallery"' in html  # and there is a header entry point
     # one single line of information per thumbnail, with icon glyphs
     assert "function lbLine(" in html and 'class="lb-line"' in html
     assert "white-space:nowrap" in html
-    for icon in ("▪ :", "■ ", "▸ ", "↻"):
-        assert icon in html, icon
+    assert "func" in html and "fmtAge" in html
     # clicking a tile enlarges it to the full width of the grid
     assert "function lbZoom(" in html and ".lb-card.wide{grid-column:1/-1}" in html
+
+
+def test_gallery_cards_carry_a_name_and_action_bar_with_svg_icons():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    # the cards are built from the service catalog, so they know their actions
+    assert "((state&&state.services&&state.services.rows)||[])" in html
+    assert "function lbBar(p)" in html and 'class="lb-bar"' in html
+    assert 'class="lb-name"' in html and 'class="lb-acts"' in html
+    # icons are real SVG symbols, not unicode glyphs
+    assert '<symbol id="i-restart"' in html and '<symbol id="i-stop"' in html
+    assert '<symbol id="i-check"' in html and '<symbol id="i-lock"' in html
+    assert 'const icon=(name,cls)=>`<svg class="ic' in html
+    assert '<use href="#i-${name}"/>' in html
+    # a row that cannot be stopped says so instead of offering a checkbox
+    assert "function lbSelectable(p)" in html
+    assert "nie można zaznaczyć — brak jednostki systemd i kontenera" in html
+    assert "function lbToggle(port)" in html and 'id="lb-sel"' in html
+    assert "function lbStopSelected()" in html
+
+
+def test_every_action_leaves_a_debug_trace_in_the_url():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    assert "const TRACE={act:'',arg:'',at:'',n:0}" in html
+    assert "function trace(act,arg)" in html
+    assert "put('act',TRACE.act);put('arg',TRACE.arg)" in html
+    assert "TRACE.act=prm.get('act')||''" in html  # a pasted link replays the breadcrumb
+    assert 'id="trace"' in html
+    for act in ("'mode'", "'freeze'", "'filter'", "'group'", "'search'", "'gallery'",
+                "'svc:'+action", "'select'", "'pause'", "'refresh'"):
+        assert act in html, act
 
 
 def test_catalog_rows_can_be_grouped_by_category_family_or_status():

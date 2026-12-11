@@ -90,6 +90,46 @@ Cel swapu: `PORTALHUB_SWAP_TARGET` (domyślnie 80%).
 
 #### Przeglądarka miniatur (siatka 2 kolumn)
 
+#### Pasek karty: nazwa, akcje i ikony SVG
+
+Każda karta w siatce ma **listwę** z lewej nazwę usługi, z prawej akcje jako
+**ikony SVG** (inline `<symbol>`, nie emoji):
+
+| Ikona | Znaczenie |
+| --- | --- |
+| strzałka w ramce | otwórz stronę |
+| okrągła strzałka | `restart` jednostki / `docker-restart` |
+| kwadrat | `stop` / `docker-stop` |
+| trójkąt | `start` |
+| kontener | proces należy do kontenera |
+| tarcza | proces systemowy (bez kontenera) |
+| celownik | `locate` — pokaż grupę w „Zwalnianiu zasobów” |
+| kwadrat z ptakiem | **zaznacz** usługę do akcji zbiorczej |
+| kłódka | **nie można zaznaczyć** — brak jednostki systemd i kontenera |
+
+Zaznaczone karty mają pomarańczową ramkę, a na górze pojawia się pasek
+`zaznaczono N · zatrzymaj zaznaczone · wyczyść`. Wybór trwa w `localStorage`
+(`ph.ds.sel`).
+
+#### Każda akcja zostawia ślad w adresie (debug)
+
+Kliknięcie dowolnej akcji dopisuje do URL `act` i `arg`, a stopka pokazuje
+ostatnią akcję z czasem i licznikiem:
+
+```
+/?act=filter&arg=svc%3Agui&cat=gui      # klik w chip kategorii
+/?act=gallery&arg=wszystkie             # otwarcie siatki
+/?act=select&arg=8088%3Aon              # zaznaczenie usługi
+/?act=svc%3Arestart&arg=7070            # restart jednostki
+/?act=mode&arg=res%3Apanels             # przełączenie trybu sekcji
+```
+
+Stopka: `akcja: filter svc:gui · 22:10:44 · #1`. Wklejenie takiego linku
+odtwarza ślad (`readUrl()`), więc zrzut ekranu + URL wystarczą do reprodukcji.
+`window.__phTrace()` zwraca ostatni wpis z konsoli.
+
+
+
 Klik w dowolną miniaturę (tabela lub panele) albo w przycisk **▣ Miniatury**
 otwiera pełnoekranową przeglądarkę:
 
