@@ -156,7 +156,9 @@ def test_index_html_script_parses():
             assert line.count("'") % 2 == 0, (
                 f"unterminated single quote at script line {number}: {line[:80]}"
             )
-        assert "join('\\n')" in script, "the multi-line confirm/alert escapes must survive Python"
+        # the features themselves must be present, not just syntactically valid
+        for marker in ("function drawChart(", "function enhanceTables(", "function sortBy("):
+            assert marker in script, f"missing {marker}"
 
 
 def test_operations_layer_names_action_uris_and_rest_capsules():
@@ -198,3 +200,18 @@ def test_terminal_scopes_are_named_by_their_leader_and_protected_by_priority():
 
 def test_current_cgroup_parser_handles_the_leading_colon():
     assert resources._current_cgroup().startswith("/")
+
+
+def test_metrics_history_is_bounded_to_the_window():
+    from portalhub import server
+
+    server._METRICS.clear()
+    server._METRICS.append(server.sample_metrics(now=1.0))
+    server._METRICS.append(server.sample_metrics())
+    history = server.metrics_history()
+    assert history["schema"] == "wellmanifest.portalhub/metrics-history/v1"
+    assert history["windowSeconds"] == 60
+    assert [s["t"] for s in history["samples"]] != []
+    assert all(set("t cpu ram swap".split()) <= set(s) for s in history["samples"])
+    # a sample from long ago is filtered out, not returned
+    assert len(history["samples"]) == 1

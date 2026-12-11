@@ -86,6 +86,17 @@ Cel swapu: `PORTALHUB_SWAP_TARGET` (domyślnie 80%).
 | **A2A** | przez `urirun` | ten sam rejestr → `urirun-connector-a2a` (Agent Card z `/routes`) |
 | **gRPC** | brak | nie ma go w tym stacku (ani w `urirun-connectors`, ani w standardach `wellmanifest/nl-*`) |
 
+### Wykres i eksport tabel
+
+Pod kaflami jest **jeden wykres z ostatniej minuty**: CPU, RAM, swap i GPU w skali
+0–100% (próbka co 5 s, `GET /api/metrics/history`, pierścień 40 próbek). Legenda
+pokazuje wartość ostatnią i maksimum z okna.
+
+Każda tabela ma pasek narzędzi: **Kopiuj** (TSV do schowka), **JSON**, **TSV**
+(pobranie pliku) oraz sortowanie po kliknięciu nagłówka (liczby numerycznie,
+tekst po polsku). Schowek działa też na `http://` — jest fallback
+`textarea`+`execCommand`, bo `navigator.clipboard` wymaga bezpiecznego kontekstu.
+
 ### CLI
 
 ```bash

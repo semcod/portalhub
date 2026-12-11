@@ -18,6 +18,7 @@ import ssl
 import subprocess
 import threading
 import time
+from collections import deque
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -107,6 +108,8 @@ CURATED = {
 }
 
 _cache: dict[str, object] = {}
+# Rolling host samples for the 1-minute chart (bounded ring, ~200 s).
+_METRICS: deque = deque(maxlen=40)
 _lock = threading.Lock()
 
 _vms_lock = threading.Lock()
@@ -914,6 +917,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send(200, "application/json", json.dumps(payload, ensure_ascii=False))
             return
+        if self.path.startswith("/api/metrics/history"):
+            self._send(200, "application/json", json.dumps(metrics_history(), ensure_ascii=False))
+            return
         if self.path.startswith("/api/operations"):
             self._send(200, "application/json", json.dumps(resources_operations(), ensure_ascii=False))
             return
@@ -1028,7 +1034,7 @@ class Handler(BaseHTTPRequestHandler):
         return
 
 
-INDEX_HTML = """<!doctype html>
+INDEX_HTML = r"""<!doctype html>
 <html lang="pl"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Portal Hub</title>
@@ -1052,6 +1058,13 @@ h2{font-size:14px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim);
 .card:hover{border-color:#2d3b4d}
 .card .top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
 .card .nm{font-weight:650;overflow:hidden;text-overflow:ellipsis}
+.tbar{display:flex;gap:6px;align-items:center;margin:6px 0 4px}
+.tbar button{font-size:12px;padding:4px 9px}
+.tbar .tkey{color:var(--dim);font-size:11px;margin-right:auto}
+table.dt th{cursor:pointer;user-select:none}
+table.dt th:hover{color:var(--acc)}
+.chartwrap svg{display:block;width:100%;height:auto}
+.chartlegend{display:flex;gap:14px;flex-wrap:wrap;margin-top:6px;font-size:12px}
 .card .ttl{color:var(--dim);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chip{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:11px;color:var(--dim);margin-right:4px}
 .chip.lan{color:#7ee787;border-color:#1d4228}.chip.tls{color:#d2a8ff;border-color:#3a2a4d}.chip.dock{color:#79c0ff;border-color:#1f3a55}
@@ -1122,12 +1135,13 @@ function render(){
   const vmRows=vms.map(v=>{const acts=(v.actions||[]).map(a=>`<button class="vmbtn" onclick="vmAction('${esc(v.id)}','${esc(a)}')">${esc(a)}</button>`).join(' ');
     return `<tr><td><b>${esc(v.name)}</b><div class="meta">${esc(v.id)}</div></td><td class="meta">${esc(v.kind)}${v.role?' / '+esc(v.role):''}</td><td><span class="dot ${v.state==='running'?'ok':'idle'}"></span> ${esc(v.state||'?')}<div class="meta">${esc(v.status_detail||'')}</div></td><td class="meta">${esc(v.cpu_pct||'—')} · ${esc(v.mem_usage||'—')}</td><td>${acts}</td><td>${v.novnc_url?`<a href="${esc(v.novnc_url)}" target="_blank" rel="noreferrer">VNC</a>`:''}</td></tr>`}).join('');
   const vmHtml=`<h2>VMs (willmux: ${vms.length})</h2><div class="links" style="margin-bottom:8px"><a href="https://127.0.0.1:7070/vms?session=vms" target="_blank" rel="noreferrer">otwórz /vms w willmux</a></div>${vmErr}${vms.length?`<table><tr><th>VM</th><th>Typ</th><th>Stan</th><th>CPU / RAM</th><th>Akcje</th><th>Podgląd</th></tr>${vmRows}</table>`:'<div class="empty">brak danych VMs</div>'}`;
-  const timers=(s.timers||[]).map(t=>t.raw).join('\\n');
+  const timers=(s.timers||[]).map(t=>t.raw).join('\n');
   const top=(s.top||[]).map(t=>`<tr><td>${esc(t.comm)}</td><td>${esc(t.cpu)}%</td><td>${esc(t.mem)}%</td></tr>`).join('');
   const ur=s.uribus?`<span class="meta">uribus: ${s.uribus.handlers} handlerów</span>`:'';
   app.innerHTML=`
     <div class="tiles">${tiles.map(([k,v])=>`<div class="tile"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`).join('')}</div>
     ${alertHtml}
+    <div id="chart"></div>
     <div id="resources"></div>
     ${vmHtml}
     ${section('Problemy',problems.length?'<table>'+problems.map(p=>`<tr><td>${esc(p)}</td></tr>`).join('')+'</table>':'<div class="empty">Brak failed/restart-loop</div>')}
@@ -1138,12 +1152,56 @@ function render(){
     <details><summary>Top procesy (CPU)</summary><table><tr><th>Proces</th><th>CPU</th><th>RAM</th></tr>${top}</table></details>
     <div class="meta" style="margin-top:10px">${ur}</div>`;
   document.getElementById('stamp').textContent='akt. '+state.generated_at;
+  enhanceTables(app,'main');
 }
-async function load(){try{const r=await fetch('/api/state',{cache:'no-store'});state=await r.json();render();loadResources()}catch(e){document.getElementById('stamp').textContent='błąd: '+e}}
+async function load(){try{const r=await fetch('/api/state',{cache:'no-store'});state=await r.json();render();loadResources();loadChart()}catch(e){document.getElementById('stamp').textContent='błąd: '+e}}
 document.getElementById('q').addEventListener('input',e=>{q=e.target.value.toLowerCase();render()});
 document.getElementById('refresh').addEventListener('click',load);
 async function vmAction(id,action){if(!confirm('Wykonać '+action+' na '+id+'?'))return;try{const r=await fetch('/api/vms/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,action})});const j=await r.json();alert(JSON.stringify(j));load()}catch(e){alert('błąd: '+e)}}
 let RES=null;
+const SERIES={cpu:'#58a6ff',ram:'#3fb950',swap:'#d29922',gpu:'#bc8cff'};
+let HIST=null;
+async function loadChart(){try{const r=await fetch('/api/metrics/history',{cache:'no-store'});HIST=await r.json()}catch(e){HIST=null}drawChart()}
+function drawChart(){const el=document.getElementById('chart');if(!el)return;
+  if(!HIST||!HIST.samples||HIST.samples.length<2){el.innerHTML='<h2>Zasoby — ostatnia minuta</h2><div class="empty">zbieram próbki (co '+((HIST&&HIST.intervalSeconds)||5)+' s)…</div>';return}
+  const s=HIST.samples,W=900,H=190,P=30,t0=s[0].t,t1=s[s.length-1].t||t0+1,span=Math.max(1,t1-t0);
+  const x=t=>P+(W-2*P)*(t-t0)/span, y=v=>H-P-(H-2*P)*Math.min(100,Math.max(0,(v==null?0:v)))/100;
+  const path=k=>s.filter(d=>d[k]!=null).map((d,i)=>`${i?'L':'M'}${x(d.t).toFixed(1)},${y(d[k]).toFixed(1)}`).join('');
+  const last={},max={};['cpu','ram','swap','gpu'].forEach(k=>{const vals=s.map(d=>d[k]).filter(v=>v!=null);last[k]=vals.length?vals[vals.length-1]:null;max[k]=vals.length?Math.max(...vals):null});
+  el.innerHTML=`<h2>Zasoby — ostatnia minuta (${s.length} próbek / ${HIST.intervalSeconds} s)</h2>
+   <div class="chartwrap"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="CPU, RAM, swap i GPU w procentach">
+    ${[0,50,100].map(v=>`<line x1="${P}" x2="${W-P}" y1="${y(v)}" y2="${y(v)}" stroke="#1f2a37"/><text x="4" y="${y(v)+4}" fill="#8b98a5" font-size="10">${v}%</text>`).join('')}
+    ${['swap','ram','cpu','gpu'].map(k=>`<path d="${path(k)}" fill="none" stroke="${SERIES[k]}" stroke-width="2" stroke-linejoin="round"/>`).join('')}
+    <text x="${P}" y="${H-8}" fill="#8b98a5" font-size="10">-${HIST.windowSeconds} s</text>
+    <text x="${W-P-32}" y="${H-8}" fill="#8b98a5" font-size="10">teraz</text>
+   </svg></div>
+   <div class="chartlegend">${['cpu','ram','swap','gpu'].map(k=>`<span style="color:${SERIES[k]}">■ ${k.toUpperCase()} ${last[k]==null?'—':last[k]+'%'} <span class="meta">max ${max[k]==null?'—':max[k]+'%'}</span></span>`).join('')}</div>`;
+}
+const SORT={};
+function tsvOf(t){return [...t.rows].map(r=>[...r.cells].map(c=>c.innerText.replace(/\s+/g,' ').trim()).join('\t')).join('\n')+`\n`}
+function rowsOf(t){const head=[...t.rows[0].cells].map(c=>c.innerText.trim());return [...t.rows].slice(1).map(r=>{const o={};[...r.cells].forEach((c,i)=>o[head[i]||('col'+i)]=c.innerText.replace(/\s+/g,' ').trim());return o})}
+function jsonOf(t){return JSON.stringify({table:t.dataset.table,exportedAt:new Date().toISOString(),rows:rowsOf(t)},null,2)}
+function download(name,text,type){const b=new Blob([text],{type:type+';charset=utf-8'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},0)}
+async function copyText(text){try{await navigator.clipboard.writeText(text);return true}catch(e){const ta=document.createElement('textarea');ta.value=text;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();let ok=false;try{ok=document.execCommand('copy')}catch(_){ok=false}ta.remove();return ok}}
+function sortBy(t,idx,key){const prev=SORT[key];const dir=(prev&&prev.idx===idx&&prev.dir==='asc')?'desc':'asc';SORT[key]={idx:idx,dir:dir};
+  const body=t.tBodies[0]||t;const rows=[...body.rows];
+  const val=r=>{const c=r.cells[idx];if(!c)return '';const txt=c.innerText.replace(/\s+/g,' ').trim();const n=parseFloat(txt.replace(',','.').replace(/[^0-9.\-]/g,''));return {txt:txt,num:isNaN(n)?null:n}};
+  rows.sort((a,b)=>{const A=val(a),B=val(b);let r;if(A.num!==null&&B.num!==null)r=A.num-B.num;else r=A.txt.localeCompare(B.txt,'pl');return dir==='asc'?r:-r});
+  rows.forEach(r=>body.appendChild(r));}
+function enhanceTables(root,prefix){if(!root)return;root.querySelectorAll('table').forEach((t,i)=>{
+  if(t.dataset.enhanced==='1')return;t.dataset.enhanced='1';t.classList.add('dt');
+  const key=(prefix||'tab')+'-'+i;t.dataset.table=key;
+  [...t.rows[0].cells].forEach((th,idx)=>{th.title='Kliknij, aby sortować';th.addEventListener('click',()=>sortBy(t,idx,key))});
+  const bar=document.createElement('div');bar.className='tbar';
+  bar.innerHTML='<span class="tkey">'+key+'</span>'+
+    '<button data-a="copy" title="Kopiuj jako TSV">Kopiuj</button>'+
+    '<button data-a="json" title="Pobierz JSON">JSON</button>'+
+    '<button data-a="tsv" title="Pobierz TSV">TSV</button>';
+  bar.querySelector('[data-a=copy]').addEventListener('click',async ev=>{const b=ev.target;const ok=await copyText(tsvOf(t));b.textContent=ok?'Skopiowano':'Błąd';setTimeout(()=>{b.textContent='Kopiuj'},1500)});
+  bar.querySelector('[data-a=json]').addEventListener('click',()=>download(key+'.json',jsonOf(t),'application/json'));
+  bar.querySelector('[data-a=tsv]').addEventListener('click',()=>download(key+'.tsv',tsvOf(t),'text/tab-separated-values'));
+  t.parentNode.insertBefore(bar,t);
+});}
 async function loadResources(){try{const r=await fetch('/api/resources',{cache:'no-store'});RES=await r.json()}catch(e){RES={error:String(e)}}renderResources()}
 function renderResources(){const el=document.getElementById('resources');if(!el)return;if(!RES){el.innerHTML='';return}
   if(RES.error){el.innerHTML='<h2>Zwalnianie zasobów</h2><div class="alert">'+esc(RES.error)+'</div>';return}
@@ -1155,22 +1213,98 @@ function renderResources(){const el=document.getElementById('resources');if(!el)
     <div class="meta">plan: ${pl.plannedSwapMiB??0} MiB z ${(pl.steps||[]).length} grup, od priorytetu ${esc(pl.priorityFloor||'')} w dół</div>
     <table><tr><th><input type="checkbox" id="rall"></th><th>Grupa i uzasadnienie</th><th>Priorytet</th><th>Swap</th><th>Istotność</th></tr>${rows||'<tr><td colspan="5" class="empty">brak grup</td></tr>'}</table>
     <div class="links" style="margin-top:8px"><button onclick="selectRecommended()">Zaznacz zalecane (${gs.filter(g=>g.importance==='release-first').length})</button> <button onclick="releaseSelected()">Zwolnij zaznaczone</button> <button onclick="loadResources()">Odśwież</button></div>`;
+  enhanceTables(el,'res');
   const all=document.getElementById('rall');if(all)all.onchange=()=>document.querySelectorAll('.rsel').forEach(c=>{if(!c.disabled)c.checked=all.checked});}
 function selectRecommended(){document.querySelectorAll('.rsel').forEach(c=>{const row=c.closest('tr');c.checked=!!(row&&row.dataset.recommended==='1')})}
 async function releaseSelected(){const ids=[...document.querySelectorAll('.rsel:checked')].map(c=>c.value);
   if(!ids.length){alert('Zaznacz grupy do zwolnienia');return}
-  if(!confirm('Zatrzymać '+ids.length+' grup?\\n'+ids.join('\\n')))return;
+  if(!confirm('Zatrzymać '+ids.length+' grup?\n'+ids.join('\n')))return;
   try{const r=await fetch('/api/resources/release',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids,confirm:true})});const j=await r.json();
-    alert((j.released||[]).map(x=>x.id+' → '+(x.ok?'ok':x.error)).join('\\n')||j.error||'brak zmian');load()}catch(e){alert('błąd: '+e)}}
+    alert((j.released||[]).map(x=>x.id+' → '+(x.ok?'ok':x.error)).join('\n')||j.error||'brak zmian');load()}catch(e){alert('błąd: '+e)}}
 load();setInterval(load,10000);
 </script></body></html>
 """
+
+
+def _gpu_percent() -> float | None:
+    """GPU utilisation 0..100, or None when there is no NVIDIA device."""
+    out = run([
+        "nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits",
+    ], 2.0).strip()
+    try:
+        return float(out.splitlines()[0].strip())
+    except (IndexError, ValueError):
+        return None
+
+
+def _cpu_percent() -> float:
+    """Load per CPU as a percentage; the same number the tiles show."""
+    try:
+        load = os.getloadavg()[0]
+    except (OSError, AttributeError):
+        return 0.0
+    return round(min(100.0, 100.0 * load / (os.cpu_count() or 1)), 1)
+
+
+def _memory_percent() -> tuple[float, float]:
+    values: dict[str, int] = {}
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[0].endswith(":"):
+                values[parts[0][:-1]] = int(parts[1])
+    except (OSError, ValueError):
+        return 0.0, 0.0
+    total = values.get("MemTotal", 0) or 1
+    swap_total = values.get("SwapTotal", 0)
+    ram = round(100 * (1 - values.get("MemAvailable", 0) / total), 1)
+    swap = round(100 * (1 - values.get("SwapFree", 0) / swap_total), 1) if swap_total else 0.0
+    return ram, swap
+
+
+METRICS_WINDOW_SECONDS = 60
+METRICS_INTERVAL_SECONDS = 5
+
+
+def sample_metrics(now: float | None = None) -> dict:
+    """One host sample for the 1-minute chart."""
+    ram, swap = _memory_percent()
+    return {
+        "t": round(now if now is not None else time.time(), 1),
+        "cpu": _cpu_percent(),
+        "ram": ram,
+        "swap": swap,
+        "gpu": _gpu_percent(),
+    }
+
+
+def _sampler_loop() -> None:
+    """Keep the last minute of samples; bounded, never blocks a request."""
+    while True:
+        try:
+            _METRICS.append(sample_metrics())
+        except Exception:  # noqa: BLE001 - a sampler must never kill the process
+            pass
+        time.sleep(METRICS_INTERVAL_SECONDS)
+
+
+def metrics_history() -> dict:
+    cutoff = time.time() - METRICS_WINDOW_SECONDS - METRICS_INTERVAL_SECONDS
+    samples = [item for item in list(_METRICS) if item["t"] >= cutoff]
+    return {
+        "schema": "wellmanifest.portalhub/metrics-history/v1",
+        "windowSeconds": METRICS_WINDOW_SECONDS,
+        "intervalSeconds": METRICS_INTERVAL_SECONDS,
+        "series": ["cpu", "ram", "swap", "gpu"],
+        "samples": samples,
+    }
 
 
 def serve(host: str | None = None, port: int | None = None) -> None:
     host = host or BIND
     port = port or PORT
     vms_snapshot()  # warm VMs in the background
+    threading.Thread(target=_sampler_loop, name="metrics-sampler", daemon=True).start()
     server = ThreadingHTTPServer((host, port), Handler)
     print(f"Portalhub on http://{host}:{port}/", flush=True)
     server.serve_forever()
