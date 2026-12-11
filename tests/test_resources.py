@@ -261,11 +261,43 @@ def test_index_emits_every_dataset_section():
     # portal groups are declared as [key, title, kind] triples and streamed through dsRender
     for key in ("pui", "papi", "pctl"):
         assert "['%s'," % key in html, key
-    assert "dsRender(key,title,rows,portalCols" in html
-    for key in ("vms", "prob", "svc", "sub", "timers", "top", "res"):
+    assert "dsRender(key,title" in html
+    for key in ("vms", "prob", "svc", "sub", "timers", "top", "res", "found"):
         assert "dsRender('%s'" % key in html, key
-    for marker in ("dsMode(", "dsClose(", "dsRestore(", "class=\"mtab"):
+    for marker in ("dsMode(", "dsClose(", "dsRestore(", "dsFreeze(", 'class="mtab'):
         assert marker in html, marker
+
+
+def test_page_searches_and_groups_all_data_locally():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    # one search box for every dataset, with a categorized result section and hit counter
+    for marker in ("function hit(", "function hl(", "<mark>", "found-list", 'id="qcount"'):
+        assert marker in html, marker
+    assert "id=\"q\"" in html and "Szukaj we wszystkich danych" in html
+    # a filtered category with no match is hidden, so the page stays categorized
+    assert "if(q&&!rows.length)return [key,''];" in html
+    for cat in ("Portale i usługi", "VMs", "Problemy", "Subdomeny", "Timery", "Top procesy", "Grupy zasobów"):
+        assert cat in html, cat
+
+
+def test_sections_refresh_independently_and_can_be_frozen():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    # per-section diffing: an unchanged section is never rewritten
+    assert "function mount(key,html)" in html
+    assert "if(el&&!ALLOW[key]&&(LAST[key]===html||sectionFrozen(key))){app.appendChild(el);return}" in html
+    assert "function renderInto(id,html)" in html
+    assert "function resortAll(root)" in html
+    # sorting survives a refresh because it is re-applied to the new body
+    assert "resortAll(el);enhanceTables(el,key)" in html
+    # a 10 s full-page rebuild is gone: render must not assign innerHTML on #app
+    assert "app.innerHTML=" not in html
+    # global pause + per-section freeze
+    assert "function setPaused(" in html and "PAUSED" in html
+    assert 'id="pause"' in html and "zamrożona" in html
 
 
 def test_index_wires_thumbnails_from_the_local_cache():

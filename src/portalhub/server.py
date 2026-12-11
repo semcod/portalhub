@@ -1242,9 +1242,20 @@ img.thumb{display:block;width:128px;height:80px;object-fit:cover;object-position
 .chip{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:11px;color:var(--dim);margin-right:4px}
 .chip.lan{color:#7ee787;border-color:#1d4228}.chip.tls{color:#d2a8ff;border-color:#3a2a4d}.chip.dock{color:#79c0ff;border-color:#1f3a55}
 .dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:0 0 auto;margin-top:5px}
-.dot.ok,.dot.warn,.dot.bad,.dot.idle{display:inline-block;width:8px;height:8px;border-radius:50%}
+mark{background:#3d2f00;color:#f0d070;border-radius:3px;padding:0 2px}
+.qcount{font-size:11px;color:var(--dim);min-width:64px}
+.qcount b{color:var(--acc)}
+#pause.on{color:var(--warn);border-color:var(--warn)}
+.ds-head .fz{padding:2px 8px;line-height:1.2}
+.ds-head .fz.on{color:var(--warn);border-color:var(--warn)}
+.found-cat{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin:2px 0}
+.found-cat b{color:var(--acc)}
+.found-list{margin:2px 0 0 14px;padding:0;font-size:12px;color:var(--tx)}
+.found-list li{margin:1px 0}
 .dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}.dot.idle{background:#30363d}
-.links{display:flex;flex-wrap:wrap;gap:6px}.links a{color:var(--acc);text-decoration:none;border:1px solid var(--line);border-radius:7px;padding:3px 8px;font-size:12px}
+.links{display:flex;flex-wrap:wrap;gap:6px;align-items:center}.links a{color:var(--acc);text-decoration:none;border:1px solid var(--line);border-radius:7px;padding:3px 8px;font-size:12px}
+.links label{display:inline-flex;align-items:center;gap:5px;flex:0 0 auto;white-space:nowrap}
+.links input[type=checkbox]{flex:0 0 auto;margin:0}
 .links a:hover{border-color:var(--acc)}
 .meta{color:var(--dim);font-size:11px}
 table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
@@ -1257,11 +1268,12 @@ summary{cursor:pointer;color:var(--dim)}pre{white-space:pre-wrap;font-size:12px;
 </style></head><body>
 <header><div class="hrow">
   <div><h1>Portal Hub</h1><div class="sub" id="hostline">wykrywanie portali…</div></div>
-  <div class="hrow"><a class="navbtn" href="/integrations">Integracje</a><a class="navbtn" href="/boot">Start &amp; Cron</a><input id="q" placeholder="Filtruj: nazwa, port, tytuł…">
+  <div class="hrow"><a class="navbtn" href="/integrations">Integracje</a><a class="navbtn" href="/boot">Start &amp; Cron</a><input id="q" placeholder="Szukaj we wszystkich danych: nazwa, port, tytuł, VM, timer, proces, grupa… (/ — fokus, Esc — czyść)"><span class="qcount" id="qcount"></span>
+  <button id="pause" title="Zatrzymaj automatyczne odświeżanie (stan zapamiętany)">❚❚ Pauza</button>
   <button id="refresh">Odśwież</button><span class="stamp" id="stamp"></span></div>
 </div></header>
 <main id="app"><div class="empty">Ładowanie…</div></main>
-<footer>tylko odczyt · auto-odświeżanie 5 s · Portal Hub 1.0</footer>
+<footer>tylko odczyt · <span id="cadence">auto-odświeżanie 10 s</span> · próbki zasobów 10 s / okno 3 min · miniatury 10 min · Portal Hub 1.0</footer>
 <script>
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let state=null; let q='';
@@ -1276,8 +1288,43 @@ function card(p){const probe=p.probe||{};
     <div>${badges}</div><div class="links">${links}</div>
     <div class="meta">${probe.status?('HTTP '+probe.status+(probe.ms?' · '+probe.ms+' ms':'')):(probe.error?esc(probe.error):(p.kind==='svc'?'TCP':'brak odpowiedzi HTTP'))}</div></div>`}
 function section(title,html){return `<h2>${esc(title)}</h2>${html}`}
+const LAST={};const ALLOW={};
+let PAUSED=false;try{PAUSED=localStorage.getItem('ph.paused')==='1'}catch(e){}
+function setPaused(v){PAUSED=!!v;try{localStorage.setItem('ph.paused',PAUSED?'1':'0')}catch(e){}
+  const b=document.getElementById('pause');if(b){b.classList.toggle('on',PAUSED);b.textContent=PAUSED?'▶ Wznów':'❚❚ Pauza'}
+  if(!PAUSED)load();}
+function ensureEl(id,cls){let n=document.getElementById(id);
+  if(!n){n=document.createElement('div');n.id=id;if(cls)n.className=cls;document.getElementById('app').appendChild(n)}
+  return n}
+function sectionFrozen(key){return !!(DS[key]&&DS[key].frozen)}
+function resortAll(root){if(!root)return;root.querySelectorAll('table').forEach(t=>{const st=SORT[t.dataset.table];if(!st)return;
+  const body=t.tBodies[0]||t;const rows=[...body.rows];
+  const val=r=>{const c=r.cells[st.idx];if(!c)return {txt:'',num:null};const txt=c.innerText.replace(/\s+/g,' ').trim();
+    const n=parseFloat(txt.replace(',','.').replace(/[^0-9.\-]/g,''));return {txt:txt,num:isNaN(n)?null:n}};
+  rows.sort((a,b)=>{const A=val(a),B=val(b);const r=(A.num!==null&&B.num!==null)?A.num-B.num:A.txt.localeCompare(B.txt,'pl');return st.dir==='asc'?r:-r});
+  rows.forEach(r=>body.appendChild(r))})}
+function mount(key,html){const app=document.getElementById('app');if(!app)return;
+  const id='sm-'+key;let el=document.getElementById(id);
+  if(!html){if(el)el.remove();delete LAST[key];return}
+  if(el&&!ALLOW[key]&&(LAST[key]===html||sectionFrozen(key))){app.appendChild(el);return}
+  delete ALLOW[key];
+  if(!el){el=document.createElement('div');el.id=id;el.className='sm'}
+  el.innerHTML=html;LAST[key]=html;app.appendChild(el);
+  resortAll(el);enhanceTables(el,key)}
+function renderInto(id,html){const el=document.getElementById(id);if(!el)return;
+  if(!ALLOW[id]&&sectionFrozen(id==='resources'?'res':id))return;
+  delete ALLOW[id];
+  if(LAST['#'+id]===html)return;LAST['#'+id]=html;el.innerHTML=html;resortAll(el);enhanceTables(el,id)}
+const plu=(n,a,b,c)=>n===1?a:(n%10>=2&&n%10<=4&&(n%100<10||n%100>=20)?b:c);
+function hit(){for(const f of arguments){if(String(f??'').toLowerCase().includes(q))return true}return false}
+function hl(text){const s=esc(String(text??''));if(!q)return s;
+  const safe=esc(q).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  try{return s.replace(new RegExp('('+safe+')','ig'),'<mark>$1</mark>')}catch(e){return s}}
+
 function render(){
-  if(!state)return; const app=document.getElementById('app'); const s=state.system||{};
+  if(!state)return; const s=state.system||{};
+  const ph=document.querySelector('#app .empty');if(ph)ph.remove();
+  const cd=document.getElementById('cadence');if(cd)cd.textContent=PAUSED?'auto-odświeżanie wstrzymane':'auto-odświeżanie 10 s';
   document.getElementById('hostline').textContent=[state.host.name,...state.host.ips.map(i=>i.ip+(i.kind==='tailscale'?' (ts)':''))].join(' · ')+' · '+state.host.url;
   const mem=s.memory||{},disk=s.disk||{},load=s.load||{},psi=s.psi||{};
   const tiles=[
@@ -1296,8 +1343,9 @@ function render(){
   if((psi.memory?.avg10??0)>10)alerts.push('PSI memory avg10 > 10%');
   const alertHtml=alerts.length?alerts.map(a=>`<div class="alert">${esc(a)}</div>`).join(''):'<div class="alert good">Brak alarmów hosta</div>';
   const problems=[...(s.failed||[]).map(u=>({problem:'failed: '+u})),
-    ...(s.restart_loops||[]).map(l=>({problem:`restart loop: ${l.unit} (${l.restarts}×, ${l.scope})`}))];
-  const portals=(state.portals||[]).filter(p=>!q||((p.name+' '+p.port+' '+((p.probe||{}).title||'')).toLowerCase().includes(q)));
+    ...(s.restart_loops||[]).map(l=>({problem:`restart loop: ${l.unit} (${l.restarts}×, ${l.scope})`}))]
+    .filter(p=>hit(p.problem));
+  const portals=(state.portals||[]).filter(p=>hit(p.name,p.port,(p.probe||{}).title||'',p.process||'',p.container||'',(p.urls||[]).map(u=>u.url).join(' '),p.kind));
   const stateCell=r=>`<span class="dot ${r.dot}"></span> ${esc(r.state)}`;
   const portalCols=[{key:'name',label:'Nazwa'},{key:'port',label:'Port'},{key:'title',label:'Tytuł'},
     {key:'state',label:'Status',html:stateCell},{key:'links',label:'Otwórz',html:r=>r.links},
@@ -1308,58 +1356,81 @@ function render(){
     links:(p.urls||[]).map(u=>`<a href="${esc(u.url)}" target="_blank" rel="noreferrer">${esc(u.label)}</a>`).join(' ')}};
   const portalSets=[['pui','Portale (UI)','ui'],['papi','API i usługi','api'],['pctl','Sterowanie','ctl']]
     .map(([key,title,kind])=>{const rows=portals.filter(p=>p.kind===kind).map(portalRow);
+      if(q&&!rows.length)return [key,''];
       const bad=rows.filter(r=>r.dot==='bad').length;
-      return dsRender(key,title,rows,portalCols,bad
-        ?{status:{cls:'bad',text:bad+' bez odpowiedzi'}}
-        :{status:{cls:'ok',text:'wszystkie odpowiadają'}})}).join('');
-  const svcRows=(state.portals||[]).filter(p=>p.kind==='svc'&&(!q||((p.name+' '+p.port+' '+(p.container||'')+' '+(p.process||'')).toLowerCase().includes(q))))
+      const st=q?{cls:bad?'bad':'ok',text:rows.length+' trafień'}
+        :(bad?{cls:'bad',text:bad+' bez odpowiedzi'}:{cls:'ok',text:'wszystkie odpowiadają'});
+      return [key,dsRender(key,title+(q?` — filtr „${q}”`:''),rows,portalCols,{status:st})]});
+  const svcRows=(state.portals||[]).filter(p=>p.kind==='svc'&&hit(p.name,p.port,p.container||'',p.process||''))
     .map(p=>({port:p.port,name:p.name,proc:p.container||p.process||'—',access:p.lan?'LAN':'loopback'}));
-  const svcHtml=dsRender('svc','Pozostałe porty TCP',svcRows,
+  const svcHtml=(q&&!svcRows.length)?'':dsRender('svc','Pozostałe porty TCP',svcRows,
     [{key:'port',label:'Port'},{key:'name',label:'Nazwa'},{key:'proc',label:'Proces / kontener'},{key:'access',label:'Dostęp'}],
     {mode:'panels'});
-  const subs=(state.subdomains||[]).filter(r=>!r.name.includes('*')&&(!q||r.name.toLowerCase().includes(q))).slice(0,120)
+  const subs=(state.subdomains||[]).filter(r=>!r.name.includes('*')&&hit(r.name,r.ip)).slice(0,120)
     .map(r=>({name:r.name,ip:r.ip,dot:dot(r.probe),state:r.probe&&r.probe.status?('HTTP '+r.probe.status):'—',
       links:`<a href="http://${esc(r.name)}/" target="_blank">http</a> · <a href="https://${esc(r.name)}/" target="_blank">https</a>`}));
-  const subHtml=dsRender('sub','Subdomeny i nazwy lokalne',subs,
+  const subHtml=(q&&!subs.length)?'':dsRender('sub','Subdomeny i nazwy lokalne',subs,
     [{key:'name',label:'Nazwa'},{key:'ip',label:'IP'},{key:'state',label:'Status',html:stateCell},{key:'links',label:'Otwórz',html:r=>r.links}]);
-  const vms=(state.vms&&state.vms.items)||[];
+  const vms=((state.vms&&state.vms.items)||[]).filter(v=>hit(v.name,v.id,v.state||'',v.status_detail||''));
   const vmErr=state.vms&&state.vms.error?`<div class="alert">willmux: ${esc(state.vms.error)}</div>`:'';
   const vmActions=r=>(r.actions||[]).map(a=>`<button class="vmbtn" onclick="vmAction('${esc(r.id)}','${esc(a)}')">${esc(a)}</button>`).join(' ');
-  const vmHtml=vmErr+dsRender('vms','VMs (willmux)',vms,
+  const vmHtml=(q&&!vms.length&&!vmErr)?'':vmErr+dsRender('vms','VMs (willmux)',vms,
     [{key:'name',label:'VM',html:r=>`<b>${esc(r.name)}</b><div class="meta">${esc(r.id)}</div>`},
      {key:'kind',label:'Typ'},
      {key:'state',label:'Stan',html:r=>`<span class="dot ${r.state==='running'?'ok':'idle'}"></span> ${esc(r.state||'?')}<div class="meta">${esc(r.status_detail||'')}</div>`},
      {key:'cpu',label:'CPU / RAM',html:r=>esc((r.cpu_pct||'—')+' · '+(r.mem_usage||'—'))},
      {key:'vnc',label:'Podgląd',html:r=>(r.novnc_url?`<a href="${esc(r.novnc_url)}" target="_blank" rel="noreferrer">VNC</a>`:'')}],
     {actions:vmActions,status:vms.length?{cls:'ok',text:vms.filter(v=>v.state==='running').length+' running'}:{text:'brak danych'}});
-  const probHtml=dsRender('prob','Problemy',problems,[{key:'problem',label:'Problem'}],
+  const probHtml=(q&&!problems.length)?'':dsRender('prob','Problemy',problems,[{key:'problem',label:'Problem'}],
     problems.length?{status:{cls:'bad',text:problems.length+' problemów'}}:{status:{cls:'ok',text:'brak'}});
-  const timerRows=(s.timers||[]).map(t=>({timer:t.raw}));
-  const timerHtml=dsRender('timers','Timery user (najbliższe)',timerRows,[{key:'timer',label:'Timer'}],{mode:'json'});
-  const topRows=(s.top||[]).map(t=>({comm:t.comm,cpu:t.cpu,mem:t.mem}));
-  const topHtml=dsRender('top','Top procesy (CPU)',topRows,
+  const timerRows=(s.timers||[]).filter(t=>hit(t.raw)).map(t=>({timer:t.raw}));
+  const timerHtml=(q&&!timerRows.length)?'':dsRender('timers','Timery user (najbliższe)',timerRows,[{key:'timer',label:'Timer'}],{mode:'json'});
+  const topRows=(s.top||[]).filter(t=>hit(t.comm)).map(t=>({comm:t.comm,cpu:t.cpu,mem:t.mem}));
+  const topHtml=(q&&!topRows.length)?'':dsRender('top','Top procesy (CPU)',topRows,
     [{key:'comm',label:'Proces'},{key:'cpu',label:'CPU %'},{key:'mem',label:'RAM %'}],{mode:'panels'});
   const ur=s.uribus?`<span class="meta">uribus: ${s.uribus.handlers} handlerów</span>`:'';
   const closedCount=Object.keys(DS).filter(k=>DS[k]&&DS[k].closed).length;
-  app.innerHTML=`
-    <div class="tiles">${tiles.map(([k,v])=>`<div class="tile"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`).join('')}</div>
-    ${alertHtml}
-    <div id="chart"></div>
-    <div id="resources"></div>
-    ${closedCount?`<div class="links" style="margin:10px 0"><button onclick="dsRestore()">Pokaż zamknięte sekcje (${closedCount})</button></div>`:''}
-    ${portalSets}
-    ${vmHtml}
-    ${probHtml}
-    ${svcHtml}
-    ${subHtml}
-    ${timerHtml}
-    ${topHtml}
-    <div class="meta" style="margin-top:10px">${ur}</div>`;
+  const groups=(RES&&RES.groups)||[];
+  const foundCats=!q?[]:[
+    ['Portale i usługi',portals.map(p=>`<a href="${esc((((p.urls||[])[0]||{}).url)||'#')}" target="_blank" rel="noreferrer">${hl(p.name)}</a> <span class="meta">:${esc(p.port)} ${esc((p.probe||{}).title||'')}</span>`)],
+    ['VMs',vms.map(v=>`${hl(v.name)} <span class="meta">${esc(v.id)} · ${esc(v.state||'?')}</span>`)],
+    ['Problemy',problems.map(p=>hl(p.problem))],
+    ['Subdomeny',(state.subdomains||[]).filter(r=>hit(r.name,r.ip)).map(r=>hl(r.name))],
+    ['Timery',timerRows.map(t=>`<span class="meta">${hl(t.timer)}</span>`)],
+    ['Top procesy',topRows.map(t=>`${hl(t.comm)} <span class="meta">${esc(t.cpu)}% CPU</span>`)],
+    ['Grupy zasobów',groups.filter(g=>hit(g.label||g.name,g.name,g.guidance||'',g.importance))
+      .map(g=>`${hl(g.label||g.name)} <span class="meta">${esc(g.importance||'?')} · ${(g.swapMiB||0).toFixed(1)} MiB</span>`)],
+  ].filter(([,hits])=>hits.length);
+  const foundTotal=foundCats.reduce((a,[,h])=>a+h.length,0);
+  const foundHtml=q?dsRender('found',`Wyniki „${q}” — ${foundTotal} ${plu(foundTotal,'trafienie','trafienia','trafień')} w ${foundCats.length} ${foundCats.length===1?'kategorii':'kategoriach'}`,
+    foundCats.map(([cat,hits])=>({category:cat,n:hits.length,hits:`<ul class="found-list">${hits.map(h=>`<li>${h}</li>`).join('')}</ul>`})),
+    [{key:'category',label:'Kategoria',html:r=>`<b>${esc(r.category)}</b>`},{key:'n',label:'Trafień'},{key:'hits',label:'Elementy',html:r=>r.hits}],
+    {mode:'panels',status:{cls:foundTotal?'ok':'bad',text:foundTotal+' '+plu(foundTotal,'trafienie','trafienia','trafień')}}):'';
+  const qc=document.getElementById('qcount');
+  if(qc)qc.innerHTML=q?`<b>${foundTotal}</b> ${plu(foundTotal,'trafienie','trafienia','trafień')}`:'';
+  mount('tiles',`<div class="tiles">${tiles.map(([k,v])=>`<div class="tile"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`).join('')}</div>`);
+  mount('alerts',alertHtml);
+  document.getElementById('app').appendChild(ensureEl('chart'));
+  document.getElementById('app').appendChild(ensureEl('resources'));
+  mount('closed',closedCount?`<div class="links" style="margin:10px 0"><button onclick="dsRestore()">Pokaż zamknięte sekcje (${closedCount})</button><span class="meta">sekcje odświeżają się niezależnie; ⏸ zamraża jedną sekcję</span></div>`:'');
+  mount('found',foundHtml);
+  portalSets.forEach(([key,html])=>mount(key,html));
+  mount('vms',vmHtml);mount('prob',probHtml);mount('svc',svcHtml);mount('sub',subHtml);
+  mount('timers',timerHtml);mount('top',topHtml);
+  mount('meta',`<div class="meta" style="margin-top:10px">${ur}${q?` · filtr aktywny: sekcje bez trafień są ukryte`:''}</div>`);
   document.getElementById('stamp').textContent='akt. '+state.generated_at;
-  enhanceTables(app,'main');
 }
-async function load(){try{const r=await fetch('/api/state',{cache:'no-store'});state=await r.json();render();loadResources();loadChart()}catch(e){document.getElementById('stamp').textContent='błąd: '+e}}
-document.getElementById('q').addEventListener('input',e=>{q=e.target.value.toLowerCase();render()});
+async function load(force){if(PAUSED&&!force){document.getElementById('stamp').textContent='wstrzymane (⏸ Pauza)';return}
+  try{const r=await fetch('/api/state',{cache:'no-store'});state=await r.json();render();loadResources();loadChart()}
+  catch(e){document.getElementById('stamp').textContent='błąd: '+e}}
+const qEl=document.getElementById('q');let qTimer=null;
+qEl.addEventListener('input',e=>{q=e.target.value.trim().toLowerCase();
+  clearTimeout(qTimer);qTimer=setTimeout(()=>{render();loadResources()},120)});
+qEl.addEventListener('keydown',e=>{if(e.key==='Escape'){e.target.value='';q='';render();loadResources();e.target.blur()}});
+document.addEventListener('keydown',e=>{if(e.key==='/'&&document.activeElement!==qEl&&!/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)){e.preventDefault();qEl.focus();qEl.select()}});
+const pzBtn=document.getElementById('pause');
+pzBtn.classList.toggle('on',PAUSED);pzBtn.textContent=PAUSED?'▶ Wznów':'❚❚ Pauza';
+pzBtn.addEventListener('click',()=>setPaused(!PAUSED));
 document.getElementById('refresh').addEventListener('click',load);
 async function vmAction(id,action){if(!confirm('Wykonać '+action+' na '+id+'?'))return;try{const r=await fetch('/api/vms/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,action})});const j=await r.json();alert(JSON.stringify(j));load()}catch(e){alert('błąd: '+e)}}
 let RES=null;
@@ -1369,16 +1440,18 @@ function dsSave(){try{localStorage.setItem('ph.ds',JSON.stringify(DS))}catch(e){
 function dsMode(key,m){DS[key]=Object.assign(DS[key]||{},{mode:m});dsSave();render();if(key==='res')loadResources()}
 function dsClose(key){DS[key]=Object.assign(DS[key]||{},{closed:true});dsSave();render();if(key==='res')loadResources()}
 function dsRestore(){Object.keys(DS).forEach(k=>{if(DS[k]&&DS[k].closed)DS[k].closed=false});dsSave();render();loadResources()}
+function dsFreeze(key){DS[key]=Object.assign(DS[key]||{},{frozen:!sectionFrozen(key)});dsSave();LAST[key]=null;LAST['#'+key]=null;ALLOW[key]=true;ALLOW[key==='res'?'resources':key]=true;render();if(key==='res')loadResources()}
 const MODES=[['table','Tabela'],['panels','Panele'],['json','JSON']];
 function dsRender(key,title,rows,cols,opts){opts=opts||{};const st=DS[key]||{};if(st.closed)return '';
   const mode=st.mode||opts.mode||'table';
   const status=opts.status?`<span class="badge ${opts.status.cls||''}" title="${esc(opts.status.title||'')}">${esc(opts.status.text)}</span>`:'';
   const switcher=MODES.map(([m,label])=>`<button class="mtab${m===mode?' on':''}" onclick="dsMode('${key}','${m}')">${label}</button>`).join('');
+  const frozen=!!(DS[key]&&DS[key].frozen);
   let body;
   if(mode==='json'){body=`<pre class="ds-json">${esc(JSON.stringify(rows,null,2))}</pre>`}
   else if(mode==='panels'){body=`<div class="grid">${rows.map(r=>`<div class="card"><div class="nm">${esc(String(r[cols[0].key]??''))}</div>${cols.slice(1).map(c=>`<div class="meta">${esc(c.label)}: ${c.html?c.html(r):esc(String(r[c.key]??'—'))}</div>`).join('')}${opts.actions?`<div class="links">${opts.actions(r)}</div>`:''}</div>`).join('')||'<div class="empty">brak rekordów</div>'}</div>`}
   else{body=`<table class="dt"><thead><tr>${cols.map(c=>`<th>${esc(c.label)}</th>`).join('')}${opts.actions?'<th>Akcje</th>':''}</tr></thead><tbody>${rows.map(r=>`<tr${opts.rowAttr?' '+opts.rowAttr(r):''}>${cols.map(c=>`<td>${c.html?c.html(r):esc(String(r[c.key]??'—'))}</td>`).join('')}${opts.actions?`<td>${opts.actions(r)}</td>`:''}</tr>`).join('')||`<tr><td colspan="${cols.length+1}" class="empty">brak rekordów</td></tr>`}</tbody></table>`}
-  return `<section class="ds" id="ds-${key}"><div class="ds-head"><b>${esc(title)}</b><span class="badge" title="rekordy">${rows.length}</span>${status}<span class="ds-actions">${switcher}<button class="x" title="Zamknij tę sekcję" onclick="dsClose('${key}')">✕</button></span></div><div class="ds-body">${body}</div></section>`;}
+  return `<section class="ds" id="ds-${key}"><div class="ds-head"><b>${esc(title)}</b><span class="badge" title="rekordy">${rows.length}</span>${status}${frozen?'<span class="badge warn" title="sekcja zamrożona — dane nie odświeżają się">zamrożona</span>':''}<span class="ds-actions">${switcher}<button class="fz${frozen?' on':''}" title="${frozen?'Wznów odświeżanie tej sekcji':'Zamróź tę sekcję (bez odświeżania)'}" onclick="dsFreeze('${key}')">${frozen?'▶':'❚❚'}</button><button class="x" title="Zamknij tę sekcję" onclick="dsClose('${key}')">✕</button></span></div><div class="ds-body">${body}</div></section>`;}
 const THUMB_ASKED={};
 function thumbAsk(img){const url=img.getAttribute('data-url')||'';img.removeAttribute('onerror');
   img.outerHTML=`<button class="thumb-ask" data-url="${esc(url)}" onclick="thumbAsk(this)">▣ podgląd</button>`;
@@ -1398,7 +1471,7 @@ const SAMPLE_MS=10000;
 const SERIES={cpu:'#58a6ff',ram:'#3fb950',swap:'#d29922',gpu:'#bc8cff'};
 let HIST=null;
 async function loadChart(){try{const r=await fetch('/api/metrics/history',{cache:'no-store'});HIST=await r.json()}catch(e){HIST=null}drawChart()}
-function drawChart(){const el=document.getElementById('chart');if(!el)return;
+function drawChart(){const el=document.getElementById('chart');if(!el)return;if(sectionFrozen('chart'))return;
   const iv=(HIST&&HIST.intervalSeconds)||10,win=(HIST&&HIST.windowSeconds)||180,min=Math.round(win/60);
   if(!HIST||!HIST.samples||HIST.samples.length<2){el.innerHTML=`<h2>Zasoby — ostatnie ${min} min (SVG)</h2><div class="empty">zbieram próbki (co ${iv} s, okno ${win} s)…</div>`;return}
   const s=HIST.samples,W=900,H=200,P=34,B=22,t0=s[0].t,t1=s[s.length-1].t||t0+1,span=Math.max(1,t1-t0);
@@ -1411,7 +1484,9 @@ function drawChart(){const el=document.getElementById('chart');if(!el)return;
   const grid=[0,25,50,75,100].map(v=>`<line x1="${P}" x2="${W-P}" y1="${y(v)}" y2="${y(v)}" stroke="${v%50?'#141b23':'#1f2a37'}"/><text x="6" y="${y(v)+4}" fill="#8b98a5" font-size="10">${v}%</text>`).join('');
   const ticks=[];for(let back=win;back>=0;back-=60){const tx=t1-back,label=back?(back%60?'':'−'+(back/60)+' min'):'teraz';
     ticks.push(`<line x1="${x(tx)}" x2="${x(tx)}" y1="${P}" y2="${H-B}" stroke="#141b23"/><text x="${x(tx)-12}" y="${H-6}" fill="#8b98a5" font-size="10">${label}</text>`)}
+  const sig=JSON.stringify([s.length,s[s.length-1],win,iv,q]);if(LAST['#chart']===sig)return;LAST['#chart']=sig;
   el.innerHTML=`<h2>Zasoby — ostatnie ${min} min (SVG, ${s.length} próbek co ${iv} s)</h2>
+
    <div class="chartwrap"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="CPU, RAM, swap i GPU w procentach w czasie">
     ${grid}${ticks.join('')}
     ${['swap','ram','cpu','gpu'].map(k=>`<path d="${area(k)}" fill="${SERIES[k]}" fill-opacity="0.10" stroke="none"/>`).join('')}
@@ -1446,11 +1521,12 @@ function enhanceTables(root,prefix){if(!root)return;root.querySelectorAll('table
   t.parentNode.insertBefore(bar,t);
 });}
 async function loadResources(){try{const r=await fetch('/api/resources',{cache:'no-store'});RES=await r.json()}catch(e){RES={error:String(e)}}renderResources()}
-function renderResources(){const el=document.getElementById('resources');if(!el)return;if(!RES){el.innerHTML='';return}
-  if(RES.error){el.innerHTML='<h2>Zwalnianie zasobów</h2><div class="alert">'+esc(RES.error)+'</div>';return}
+function renderResources(){if(!RES){renderInto('resources','');return}
+  if(RES.error){renderInto('resources','<h2>Zwalnianie zasobów</h2><div class="alert">'+esc(RES.error)+'</div>');return}
   const gs=RES.groups||[],sw=RES.swap||{},pl=RES.plan||{};
   const IMP={keep:['nie ruszać','bad'],'release-first':['do zwolnienia','ok'],optional:['opcjonalna','warn'],unknown:['brak pomiaru','']};
-  const rows=gs.map(g=>({id:g.id,label:g.label||g.name,guidance:g.guidance||'',name:g.name,priority:g.priority,
+  const shown=gs.filter(g=>hit(g.label||g.name,g.name,g.guidance||'',g.importance));
+  const rows=shown.map(g=>({id:g.id,label:g.label||g.name,guidance:g.guidance||'',name:g.name,priority:g.priority,
     swap:g.swapMiB||0,imp:g.importance,current:!!g.current,protected:!!g.protected}));
   const cols=[
     {key:'pick',label:'',html:r=>`<input type="checkbox" class="rsel" value="${esc(r.id)}" ${r.protected?'disabled':''}>`},
@@ -1458,7 +1534,7 @@ function renderResources(){const el=document.getElementById('resources');if(!el)
     {key:'priority',label:'Priorytet'},
     {key:'swap',label:'Swap MiB',html:r=>r.swap?r.swap.toFixed(1):'—'},
     {key:'imp',label:'Istotność',html:r=>{const i=IMP[r.imp]||['—',''];return `<span class="dot ${i[1]}" title="${esc(r.guidance)}"></span> ${esc(i[0])}`}}];
-  const shell=dsRender('res',`Zwalnianie zasobów — swap ${sw.swapPercent??'?'}%, cel ${pl.targetSwapPercent??'?'}%`,rows,cols,
+  const shell=dsRender('res',`Zwalnianie zasobów — swap ${sw.swapPercent??'?'}%, cel ${pl.targetSwapPercent??'?'}%`+(q?` — filtr „${q}”`:''),rows,cols,
     {rowAttr:r=>`data-recommended="${r.imp==='release-first'?1:0}"`,
      status:{cls:(sw.swapPercent??0)>=90?'bad':'ok',
        text:`plan ${(pl.plannedSwapMiB??0).toFixed(0)} MiB / ${(pl.steps||[]).length} grup`}});
@@ -1467,8 +1543,8 @@ function renderResources(){const el=document.getElementById('resources');if(!el)
     +'<button onclick="releaseSelected()">Zwolnij zaznaczone</button> '
     +'<button onclick="loadResources()">Odśwież</button> '
     +'<label class="meta" style="margin-left:8px"><input type="checkbox" id="rall"> zaznacz wszystkie</label></div>';
-  el.innerHTML=shell.replace('<div class="ds-body">','<div class="ds-body">'+buttons);
-  enhanceTables(el,'res');
+  if(q&&!shown.length){renderInto('resources','');return}
+  renderInto('resources',shell.replace('<div class="ds-body">','<div class="ds-body">'+buttons));
   const all=document.getElementById('rall');if(all)all.onchange=()=>document.querySelectorAll('.rsel').forEach(c=>{if(!c.disabled)c.checked=all.checked});}
 function selectRecommended(){document.querySelectorAll('.rsel').forEach(c=>{const row=c.closest('tr');c.checked=!!(row&&row.dataset.recommended==='1')})}
 async function releaseSelected(){const ids=[...document.querySelectorAll('.rsel:checked')].map(c=>c.value);

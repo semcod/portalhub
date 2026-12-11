@@ -118,6 +118,45 @@ w pierścieniu) i są rysowane jako **SVG** (bez canvasu i bez bibliotek):
 
 Endpoint: `GET /api/metrics/history` (`wellmanifest.portalhub/metrics-history/v1`).
 
+### Wyszukiwanie globalne + kategoryzacja
+
+Pole w nagłówku przeszukuje **wszystkie** dane jednym zapytaniem (bez
+przeładowania strony, po stronie przeglądarki):
+
+| Kategoria | Przeszukiwane pola |
+| --- | --- |
+| Portale i usługi | nazwa, port, tytuł HTTP, proces, kontener, URL-e, rodzaj |
+| VMs | nazwa, id, stan, szczegóły |
+| Problemy | treść problemu (failed / restart loop) |
+| Subdomeny | nazwa, IP |
+| Timery | pełna linia `systemctl --user list-timers` |
+| Top procesy | nazwa procesu |
+| Grupy zasobów | etykieta, nazwa cgroup, uzasadnienie, istotność |
+
+Zachowanie przy aktywnym filtrze:
+
+- na górze pojawia się sekcja **„Wyniki „…” — N trafień w K kategoriach”**: po
+  jednej karcie na kategorię, z listą trafień i podświetleniem (`<mark>`) frazy,
+- licznik trafień stoi też przy polu szukania,
+- każda sekcja-kategoria pokazuje **tylko swoje trafienia** (badge = liczba),
+- kategorie bez trafień są **ukryte** — zamiast jednej długiej strony masz
+  kilka osobnych tabel,
+- `Esc` czyści filtr, `/` ustawia fokus w polu szukania.
+
+### Niezależne odświeżanie sekcji (bez migotania)
+
+Strona nie jest już przebudowywana w całości co 10 s. Każda sekcja ma własny
+klucz i własny podpis treści:
+
+- `mount(key, html)` podmienia **tylko tę sekcję, której dane się zmieniły**
+  (porównanie HTML-a), reszta DOM-u zostaje nietknięta — brak skoku scrolla,
+  brak utraty sortowania,
+- sortowanie jest pamiętane i **odtwarzane** (`resortAll`) po podmianie,
+- `❚❚` w nagłówku sekcji **zamraża jedną sekcję** (`zamrożona` badge) — jej
+  dane przestają się odświeżać, reszta działa,
+- `❚❚ Pauza` w nagłówku strony wstrzymuje cały cykl (stan w `localStorage`,
+  `▶ Wznów` przywraca), `Odśwież` działa zawsze.
+
 ### Sekcje danych: Tabela / Panele / JSON + zamykanie
 
 Każdy zbiór danych (zasoby, portale UI/API/sterowanie, VM, problemy, porty TCP,
