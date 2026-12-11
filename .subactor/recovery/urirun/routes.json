@@ -1,0 +1,142 @@
+{
+  "generatedAt": "2026-12-11T19:01:41.513291+00:00",
+  "index": {
+    "1249092c77bb02dca221cd5542da9779c20917a4f262970e7f5b1e17634cf857": {
+      "route": [
+        "portalhub",
+        "resources",
+        "list"
+      ],
+      "routeEntry": {
+        "adapter": "argv-template",
+        "config": {
+          "argv": [
+            "portalhub",
+            "resources",
+            "list",
+            "--json"
+          ],
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {},
+            "type": "object"
+          }
+        },
+        "kind": "command",
+        "meta": {
+          "label": "PortalHub: grupy zasob\u00f3w"
+        }
+      },
+      "source": {
+        "type": "manifest"
+      },
+      "target": "api",
+      "uri": "portalhub://api/resources/list"
+    },
+    "3158388823d41695fe9641309b401a09cd3edf1b3fdc602d6b7ac6cfa33465c0": {
+      "route": [
+        "portalhub",
+        "resources",
+        "release"
+      ],
+      "routeEntry": {
+        "adapter": "argv-template",
+        "config": {
+          "argv": [
+            "portalhub",
+            "resources",
+            "release",
+            "--ids",
+            "{ids}",
+            "--confirm",
+            "--json"
+          ],
+          "inputSchema": {
+            "additionalProperties": false,
+            "properties": {
+              "ids": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "ids"
+            ],
+            "type": "object"
+          }
+        },
+        "kind": "command",
+        "meta": {
+          "label": "PortalHub: zwolnij grupy"
+        }
+      },
+      "source": {
+        "type": "manifest"
+      },
+      "target": "api",
+      "uri": "portalhub://api/resources/release"
+    }
+  },
+  "routeCount": 2,
+  "routes": {
+    "portalhub": {
+      "resources": {
+        "list": {
+          "adapter": "argv-template",
+          "config": {
+            "argv": [
+              "portalhub",
+              "resources",
+              "list",
+              "--json"
+            ],
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {},
+              "type": "object"
+            }
+          },
+          "kind": "command",
+          "meta": {
+            "label": "PortalHub: grupy zasob\u00f3w"
+          }
+        },
+        "release": {
+          "adapter": "argv-template",
+          "config": {
+            "argv": [
+              "portalhub",
+              "resources",
+              "release",
+              "--ids",
+              "{ids}",
+              "--confirm",
+              "--json"
+            ],
+            "inputSchema": {
+              "additionalProperties": false,
+              "properties": {
+                "ids": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "ids"
+              ],
+              "type": "object"
+            }
+          },
+          "kind": "command",
+          "meta": {
+            "label": "PortalHub: zwolnij grupy"
+          }
+        }
+      }
+    }
+  },
+  "sources": [
+    {
+      "type": "manifest"
+    }
+  ],
+  "version": "urirun.registry.v1"
+}

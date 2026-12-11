@@ -1,0 +1,22 @@
+{
+  "version": "urirun.bindings.v2",
+  "bindings": {
+    "portalhub://api/resources/list": {
+      "adapter": "argv-template",
+      "kind": "command",
+      "uri": "portalhub://api/resources/list",
+      "config": {"argv": ["portalhub", "resources", "list", "--json"], "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}},
+      "meta": {"label": "PortalHub: grupy zasobów"}
+    },
+    "portalhub://api/resources/release": {
+      "adapter": "argv-template",
+      "kind": "command",
+      "uri": "portalhub://api/resources/release",
+      "config": {
+        "argv": ["portalhub", "resources", "release", "--ids", "{ids}", "--confirm", "--json"],
+        "inputSchema": {"type": "object", "required": ["ids"], "properties": {"ids": {"type": "string"}}, "additionalProperties": false}
+      },
+      "meta": {"label": "PortalHub: zwolnij grupy"}
+    }
+  }
+}

@@ -1150,7 +1150,7 @@ function renderResources(){const el=document.getElementById('resources');if(!el)
   const gs=RES.groups||[],sw=RES.swap||{},pl=RES.plan||{};
   const IMP={keep:['nie ruszać','bad'],'release-first':['do zwolnienia','ok'],optional:['opcjonalna','warn'],unknown:['brak pomiaru','']};
   const rows=gs.map(g=>{const imp=IMP[g.importance]||['—',''];
-    return `<tr data-recommended="${g.importance==='release-first'?1:0}"><td><input type="checkbox" class="rsel" value="${esc(g.id)}" ${g.protected?'disabled':''} ></td><td>${esc(g.name)}<div class="meta">${esc(g.guidance||'')}</div></td><td>${esc(g.priority)}</td><td>${g.swapMiB?g.swapMiB+' MiB':'—'}</td><td><span class="dot ${imp[1]}" title="${esc(g.guidance||'')}"></span> ${esc(imp[0])}</td></tr>`}).join('');
+    return `<tr data-recommended="${g.importance==='release-first'?1:0}"><td><input type="checkbox" class="rsel" value="${esc(g.id)}" ${g.protected?'disabled':''} ></td><td>${esc(g.label||g.name)}${g.current?' <b title="to ta karta">(ta karta)</b>':''}<div class="meta" title="${esc(g.name)}">${esc(g.guidance||'')}</div></td><td>${esc(g.priority)}</td><td>${g.swapMiB?g.swapMiB+' MiB':'—'}</td><td><span class="dot ${imp[1]}" title="${esc(g.guidance||'')}"></span> ${esc(imp[0])}</td></tr>`}).join('');
   el.innerHTML=`<h2>Zwalnianie zasobów — swap ${sw.swapPercent??'?'}%, cel ${pl.targetSwapPercent??'?'}%</h2>
     <div class="meta">plan: ${pl.plannedSwapMiB??0} MiB z ${(pl.steps||[]).length} grup, od priorytetu ${esc(pl.priorityFloor||'')} w dół</div>
     <table><tr><th><input type="checkbox" id="rall"></th><th>Grupa i uzasadnienie</th><th>Priorytet</th><th>Swap</th><th>Istotność</th></tr>${rows||'<tr><td colspan="5" class="empty">brak grup</td></tr>'}</table>

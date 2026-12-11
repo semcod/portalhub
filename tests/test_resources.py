@@ -183,3 +183,18 @@ def test_openapi_document_covers_the_release_operation():
     body = document["paths"]["/api/resources/release"]["post"]
     assert body["operationId"] == "portalhub_resources_release"
     assert body["requestBody"]["content"]["application/json"]["schema"]["required"] == ["ids", "confirm"]
+
+
+def test_terminal_scopes_are_named_by_their_leader_and_protected_by_priority():
+    assert resources.priority_for("vte-spawn-abc.scope") == "high"
+    tab = "vte-spawn-abc.scope"
+    assert resources._label_from_cmd("bash -ic cline -i --id 1796935", tab) == "terminal: cline"
+    assert resources._label_from_cmd("bash", tab) == "terminal: shell"
+    assert resources._label_from_cmd("/usr/bin/htop", tab) == "terminal: htop"
+    assert resources._label_from_cmd("") == ""
+    # an app scope keeps its own name: snap.opencode is not somebody's terminal
+    assert resources._label_from_cmd("opencode -s ses_x", "snap.opencode.opencode-1.scope") == "opencode"
+
+
+def test_current_cgroup_parser_handles_the_leading_colon():
+    assert resources._current_cgroup().startswith("/")

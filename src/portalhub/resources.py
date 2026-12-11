@@ -45,12 +45,16 @@ DEFAULT_PRIORITIES: dict[str, str] = {
     "twinpilot-*": "disposable",
     "snap.opencode*": "disposable",
     "app-com.google.Chrome*": "disposable",
+    # A terminal tab is a human's work surface: high, released only on request.
+    "vte-spawn-*": "high",
+    "app-org.gnome.Terminal*": "high",
 }
 
 Runner = Callable[[Sequence[str], float], str]
 
 # Two observations are enough to tell an idle app from a working one.
 _CPU: dict[str, int] = {}
+_CGROUP: dict[str, str] = {}
 _ACTIVITY: dict[str, tuple[float, int]] = {}
 ACTIVE_CPU_MS = float(os.environ.get("PORTALHUB_ACTIVE_CPU_MS", "50"))
 ACTIVE_PERCENT = float(os.environ.get("PORTALHUB_ACTIVE_PERCENT", "5"))
@@ -121,7 +125,8 @@ def _swap_map(units: Sequence[str], run: Runner) -> dict[str, tuple[float, float
         return {}
     out = run(
         ["systemctl", "--user", "show", *units, "-p", "Id",
-         "-p", "MemorySwapCurrent", "-p", "MemoryCurrent", "-p", "CPUUsageNSec"],
+         "-p", "MemorySwapCurrent", "-p", "MemoryCurrent", "-p", "CPUUsageNSec",
+         "-p", "ControlGroup"],
         20.0,
     )
     values: dict[str, tuple[float, float]] = {}
@@ -137,6 +142,9 @@ def _swap_map(units: Sequence[str], run: Runner) -> dict[str, tuple[float, float
         raw_cpu = block.get("CPUUsageNSec", "")
         if raw_cpu.isdigit():
             _CPU[unit] = int(raw_cpu)
+        cgroup = block.get("ControlGroup", "").strip()
+        if cgroup:
+            _CGROUP[unit] = cgroup
 
     block: dict[str, str] = {}
     for line in out.splitlines():
@@ -208,6 +216,73 @@ def importance(group: Mapping[str, Any], activity: Mapping[str, Any] | None) -> 
     )
 
 
+def _current_cgroup() -> str:
+    """The cgroup of the process asking, so the caller never frees its own tab."""
+    try:
+        line = Path("/proc/self/cgroup").read_text().strip().splitlines()[-1]
+    except (OSError, IndexError):
+        return ""
+    return line.split(":", 2)[-1].strip()
+
+
+def _label_from_cmd(cmd: str, unit: str = "") -> str:
+    """Turn a leader command line into something a person recognises.
+
+    Only `vte-spawn-*` is a terminal tab; a snap/app scope keeps its own name so
+    `snap.opencode.*` is not mislabelled as somebody's terminal.
+    """
+    lowered = cmd.lower()
+    prefix = "terminal: " if unit.startswith("vte-spawn-") else ""
+    for tool in ("cline", "opencode", "claude", "codex", "gemini", "aider"):
+        if tool in lowered:
+            return f"{prefix}{tool}"
+    if any(shell in lowered for shell in ("bash", "zsh", "fish")):
+        return f"{prefix}shell"
+    words = cmd.split()
+    if not words:
+        return ""
+    return f"{prefix}{words[0].rsplit('/', 1)[-1]}"
+
+
+def _describe(unit: str) -> dict[str, Any]:
+    """Name a transient scope by its processes: a `vte-spawn-<uuid>` says nothing.
+
+    `vte-spawn-*.scope` is one GNOME Terminal tab: VTE creates a random UUID per
+    spawn, so the only way to know what a tab is belongs to is to read its cgroup.
+    """
+    info: dict[str, Any] = {
+        "label": unit, "processes": 0, "leaderPid": None, "leaderCmd": None, "cwd": None,
+    }
+    cgroup = _CGROUP.get(unit)
+    if not cgroup:
+        return info
+    base = Path("/sys/fs/cgroup") / cgroup.lstrip("/")
+    try:
+        pids = sorted(int(value) for value in (base / "cgroup.procs").read_text().split())
+    except (OSError, ValueError):
+        return info
+    if not pids:
+        return info
+    leader = pids[0]
+    try:
+        raw = (Path("/proc") / str(leader) / "cmdline").read_bytes()
+    except OSError:
+        raw = b""
+    cmd = raw.replace(b"\0", b" ").decode("utf-8", "replace").strip()
+    try:
+        cwd = os.readlink(f"/proc/{leader}/cwd")
+    except OSError:
+        cwd = None
+    info.update({
+        "processes": len(pids),
+        "leaderPid": leader,
+        "leaderCmd": cmd[:200] or None,
+        "cwd": cwd,
+        "label": _label_from_cmd(cmd, unit) or unit,
+    })
+    return info
+
+
 def collect(
     *,
     priorities: Mapping[str, str] | None = None,
@@ -224,6 +299,7 @@ def collect(
             6.0,
         )
         units = [line.split()[0] for line in raw.splitlines() if line.split()]
+    current_cgroup = _current_cgroup()
     wanted = [u for u in units if u.endswith((".service", ".scope"))]
     usage = _swap_map(wanted, runner)
     activity = _activity(wanted)
@@ -244,6 +320,8 @@ def collect(
             "protected": priority == "critical",
             "action": "systemctl --user stop " + unit,
         }
+        group.update(_describe(unit))
+        group["current"] = bool(current_cgroup and _CGROUP.get(unit) == current_cgroup)
         level, reason = importance(group, activity.get(unit))
         group["activity"] = activity.get(unit)
         group["importance"] = level

@@ -147,7 +147,8 @@ def _resources_list(as_json: bool, top: int) -> int:
           f"| do oddania {plan.get('plannedSwapMiB')} MiB z {len(plan.get('steps') or [])} grup")
     print(f"{'GRUPA':<52} {'PRIORYTET':<11} {'SWAP MiB':>9}  ISTOTNOŚĆ")
     for group in (snap.get("groups") or [])[:top]:
-        print(f"{group['name'][:52]:<52} {group['priority']:<11} "
+        name = (group.get("label") or group["name"])[:52]
+        print(f"{name:<52} {group['priority']:<11} "
               f"{group['swapMiB']:>9.1f}  {group['importance']} — {group['guidance']}")
     return 0
 
