@@ -210,8 +210,81 @@ def test_metrics_history_is_bounded_to_the_window():
     server._METRICS.append(server.sample_metrics())
     history = server.metrics_history()
     assert history["schema"] == "wellmanifest.portalhub/metrics-history/v1"
-    assert history["windowSeconds"] == 60
+    assert history["windowSeconds"] == 180
+    assert history["intervalSeconds"] == 10
     assert [s["t"] for s in history["samples"]] != []
     assert all(set("t cpu ram swap".split()) <= set(s) for s in history["samples"])
     # a sample from long ago is filtered out, not returned
     assert len(history["samples"]) == 1
+
+
+def test_thumbnail_cache_is_local_only_and_ttl_bounded():
+    from portalhub import server
+
+    # an egress probe would make PortalHub a proxy: only local hosts may be thumbnailed
+    assert server._thumb_allowed("http://127.0.0.1:18880/") is True
+    assert server._thumb_allowed("http://192.168.1.10:3000/") is True
+    assert server._thumb_allowed("https://example.com/") is False
+    assert server._thumb_allowed("file:///etc/passwd") is False
+    assert server._thumb_allowed("") is False
+
+    assert server.THUMB_TTL == 600
+    key = server.thumb_key("http://127.0.0.1:18880/")
+    assert len(key) == 16 and all(c in "0123456789abcdef" for c in key)
+    assert server.thumb_key("http://127.0.0.1:18880/") == key  # stable cache key
+    status = server.thumb_status("http://127.0.0.1:18880/")
+    assert status["state"] in {"fresh", "stale", "missing", "disabled"}
+    assert status["ttlSeconds"] == 600
+
+
+def test_thumbnail_snapshot_never_blocks_and_skips_remote_urls():
+    from portalhub import server
+
+    snapshot = server.thumbs_snapshot(urls=["https://example.com/", ""], capture=True)
+    assert snapshot["schema"] == "wellmanifest.portalhub/thumbs/v1"
+    assert snapshot["items"] == []  # nothing to capture: no egress
+    assert snapshot["started"] == 0
+
+
+def test_portal_rows_expose_a_thumbnail_descriptor():
+    from portalhub import server
+
+    for row in server.portal_rows():
+        thumb = row.get("thumb")
+        assert thumb is None or {"key", "url", "status"} <= set(thumb)
+
+
+def test_index_emits_every_dataset_section():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    # portal groups are declared as [key, title, kind] triples and streamed through dsRender
+    for key in ("pui", "papi", "pctl"):
+        assert "['%s'," % key in html, key
+    assert "dsRender(key,title,rows,portalCols" in html
+    for key in ("vms", "prob", "svc", "sub", "timers", "top", "res"):
+        assert "dsRender('%s'" % key in html, key
+    for marker in ("dsMode(", "dsClose(", "dsRestore(", "class=\"mtab"):
+        assert marker in html, marker
+
+
+def test_index_wires_thumbnails_from_the_local_cache():
+    from portalhub import server
+
+    for marker in ('img.thumb', 'thumbAsk(', 'thumbRefresh(', '/api/thumbs/capture', '/thumb/'):
+        assert marker in server.INDEX_HTML, marker
+    # the preview must come from the server cache, never from a live cross-origin embed
+    assert '<iframe' not in server.INDEX_HTML
+
+
+def test_chart_is_svg_and_status_badge_is_not_a_filled_pill():
+    import re
+
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    assert '<svg viewBox="0 0 ${W} ${H}"' in html
+    assert "<canvas" not in html
+    # a global .bad background painted the badge text invisible on its own fill
+    assert not re.search(r"(^|[},])\.bad\{background", html)
+    assert ".dot.bad{background:var(--bad)}" in html

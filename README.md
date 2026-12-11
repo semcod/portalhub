@@ -86,6 +86,38 @@ Cel swapu: `PORTALHUB_SWAP_TARGET` (domyślnie 80%).
 | **A2A** | przez `urirun` | ten sam rejestr → `urirun-connector-a2a` (Agent Card z `/routes`) |
 | **gRPC** | brak | nie ma go w tym stacku (ani w `urirun-connectors`, ani w standardach `wellmanifest/nl-*`) |
 
+### Podglądy URL (miniatury, cache 10 min)
+
+Każdy portal z adresem `http://` dostaje miniaturę strony w kolumnie **Podgląd**
+(tabela i panele). Miniatura nie jest osadzonym `iframe` — to zrzut zrzutu
+ekranu z lokalnego cache:
+
+- zrzut robi headless Chrome (`--screenshot`) na `http://127.0.0.1:<port>/`,
+- wynik leży w `~/.cache/portalhub/thumbs/<sha1[:16]>.png` i jest podawany przez
+  `GET /thumb/<key>.png` z `Cache-Control: max-age=<TTL>`,
+- TTL to **600 s** (`PORTALHUB_THUMB_TTL`); po wygaśnięciu zrzut jest odświeżany,
+- na raz powstaje maks. `PORTALHUB_THUMB_MAX` (domyślnie 4) zrzutów, żeby jeden
+  przegląd nie zjadał CPU; resztę dociągają kolejne cykle (10 s),
+- brak miniatury pokazuje przycisk `▣ podgląd`, który zamawia zrzut
+  (`POST /api/thumbs/capture`),
+- wyłączenie: `PORTALHUB_THUMBS=0`;
+- tylko adresy lokalne (`127.*`, `192.168.*`, `10.*`, `100.64.*`…) — miniatura
+  nigdy nie jest sondą na zewnątrz.
+
+Stan cache: `GET /api/thumbs` (`wellmanifest.portalhub/thumbs/v1`) → dla każdego
+URL `state` (`fresh`/`stale`/`missing`/`disabled`), `ageSeconds`, `ttlSeconds`.
+
+### Wykres zasobów: 10 s próbki, 3 min historii (SVG)
+
+Próbki CPU / RAM / swap / GPU lecą co **10 s** (okno **180 s**, maks. 60 próbek
+w pierścieniu) i są rysowane jako **SVG** (bez canvasu i bez bibliotek):
+
+- warstwy: pasma 0–100 % co 25 %, pionowe linie co minutę (`−3 min … teraz`),
+- dla każdej serii: wypełnienie 10 %, linia 2 px i punkt na ostatniej próbce,
+- legenda pokazuje **ostatnią**, **średnią** i **maksymalną** wartość z okna.
+
+Endpoint: `GET /api/metrics/history` (`wellmanifest.portalhub/metrics-history/v1`).
+
 ### Sekcje danych: Tabela / Panele / JSON + zamykanie
 
 Każdy zbiór danych (zasoby, portale UI/API/sterowanie, VM, problemy, porty TCP,

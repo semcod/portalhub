@@ -8,6 +8,7 @@ Binds to 0.0.0.0 so any device on the LAN can open the menu.
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import html
 import json
@@ -20,6 +21,7 @@ import threading
 import time
 from collections import deque
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -109,7 +111,7 @@ CURATED = {
 
 _cache: dict[str, object] = {}
 # Rolling host samples for the 1-minute chart (bounded ring, ~200 s).
-_METRICS: deque = deque(maxlen=40)
+_METRICS: deque = deque(maxlen=60)
 _lock = threading.Lock()
 
 _vms_lock = threading.Lock()
@@ -624,6 +626,121 @@ def system_state() -> dict:
     return data
 
 
+THUMB_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "portalhub" / "thumbs"
+THUMB_TTL = float(os.environ.get("PORTALHUB_THUMB_TTL", "600"))
+THUMB_MAX = int(os.environ.get("PORTALHUB_THUMB_MAX", "4"))
+THUMB_ENABLED = os.environ.get("PORTALHUB_THUMBS", "1") != "0"
+_THUMB_INFLIGHT: set[str] = set()
+_THUMB_LOCK = threading.Lock()
+
+
+def thumb_key(url: str) -> str:
+    return hashlib.sha1(url.encode("utf-8")).hexdigest()[:16]
+
+
+def thumb_path(key: str) -> Path:
+    return THUMB_DIR / f"{key}.png"
+
+
+def _thumb_allowed(url: str) -> bool:
+    """Only http(s) on a local prefix: a thumbnail must never become an egress probe."""
+    try:
+        parsed = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    return parsed.scheme in {"http", "https"} and (parsed.hostname or "").startswith(LOCAL_PREFIXES)
+
+
+def thumb_status(url: str) -> dict:
+    key = thumb_key(url)
+    path = thumb_path(key)
+    age: float | None = None
+    try:
+        age = round(time.time() - path.stat().st_mtime, 1)
+    except OSError:
+        age = None
+    return {
+        "url": url,
+        "key": key,
+        "state": "disabled" if not THUMB_ENABLED else ("fresh" if age is not None and age < THUMB_TTL
+                                                        else ("stale" if age is not None else "missing")),
+        "ageSeconds": age,
+        "ttlSeconds": THUMB_TTL,
+        "capturing": key in _THUMB_INFLIGHT,
+    }
+
+
+def _capture_thumb(url: str) -> None:
+    """Screenshot one URL with headless Chrome; bounded and never fatal."""
+    key = thumb_key(url)
+    try:
+        THUMB_DIR.mkdir(parents=True, exist_ok=True)
+        target = thumb_path(key)
+        done = subprocess.run(
+            ["google-chrome", "--headless=new", "--disable-gpu", "--no-sandbox",
+             "--hide-scrollbars", "--window-size=900,560", f"--screenshot={target}", url],
+            capture_output=True, timeout=25, check=False,
+        )
+        if done.returncode != 0 or not target.exists():
+            target.unlink(missing_ok=True)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    finally:
+        with _THUMB_LOCK:
+            _THUMB_INFLIGHT.discard(key)
+
+
+def thumbs_snapshot(*, urls: list[str] | None = None, capture: bool = True) -> dict:
+    """Statuses for the given URLs; starts at most THUMB_MAX captures per call."""
+    candidates = [u for u in (urls or []) if u and _thumb_allowed(u)]
+    statuses = [thumb_status(url) for url in candidates]
+    started = 0
+    if capture and THUMB_ENABLED:
+        for item in statuses:
+            if started >= THUMB_MAX:
+                break
+            if item["state"] == "fresh" or item["capturing"]:
+                continue
+            with _THUMB_LOCK:
+                if item["key"] in _THUMB_INFLIGHT:
+                    continue
+                _THUMB_INFLIGHT.add(item["key"])
+            threading.Thread(target=_capture_thumb, args=(item["url"],), daemon=True).start()
+            item["capturing"] = True
+            started += 1
+    return {
+        "schema": "wellmanifest.portalhub/thumbs/v1",
+        "enabled": THUMB_ENABLED,
+        "ttlSeconds": THUMB_TTL,
+        "started": started,
+        "items": statuses,
+    }
+
+
+def capture_one(url: str) -> dict:
+    """Explicit request from the page (one URL); ignores fresh entries."""
+    if not THUMB_ENABLED or not _thumb_allowed(url):
+        return {"ok": False, "error": "thumbs disabled or url not local"}
+    item = thumb_status(url)
+    if item["state"] == "fresh" or item["capturing"]:
+        return {"ok": True, "state": item["state"]}
+    with _THUMB_LOCK:
+        if item["key"] in _THUMB_INFLIGHT:
+            return {"ok": True, "state": "capturing"}
+        _THUMB_INFLIGHT.add(item["key"])
+    threading.Thread(target=_capture_thumb, args=(url,), daemon=True).start()
+    return {"ok": True, "state": "capturing"}
+
+
+def _row_thumb(urls: list[dict]) -> dict | None:
+    """Thumbnail descriptor for a portal row: cached PNG key + capture URL."""
+    for item in urls:
+        url = item.get("url") or ""
+        if url.startswith("http://") and _thumb_allowed(url):
+            return {"key": thumb_key(url), "url": url, "status": "/thumb/%s.png" % thumb_key(url)}
+    return None
+
+
 def portal_rows() -> list[dict]:
     ports = listeners()
     dock, containers = docker_ports()
@@ -669,6 +786,7 @@ def portal_rows() -> list[dict]:
             "container_status": entry.get("status"),
             "lan": wildcard or bool(specific),
             "urls": urls,
+            "thumb": _row_thumb(urls),
             "probe": probe,
         })
     order = {"ui": 0, "api": 1, "ctl": 2, "svc": 3}
@@ -920,6 +1038,28 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/api/metrics/history"):
             self._send(200, "application/json", json.dumps(metrics_history(), ensure_ascii=False))
             return
+        if self.path.startswith("/api/thumbs"):
+            parsed = urllib.parse.urlsplit(self.path)
+            query = urllib.parse.parse_qs(parsed.query)
+            explicit = [u for u in ",".join(query.get("urls", [])).split(",") if u]
+            urls = explicit or [row["thumb"]["url"] for row in portal_rows() if row.get("thumb")][:60]
+            capture = query.get("capture", ["1"])[0] != "0"
+            self._send(200, "application/json",
+                       json.dumps(thumbs_snapshot(urls=urls, capture=capture), ensure_ascii=False))
+            return
+        if self.path.startswith("/thumb/"):
+            key = self.path[len("/thumb/"):].split("?")[0]
+            if not re.fullmatch(r"[0-9a-f]{16}\.png", key):
+                self._send(404, "text/plain", "not found\n")
+                return
+            target = THUMB_DIR / key
+            try:
+                data = target.read_bytes()
+            except OSError:
+                self._send(404, "text/plain", "no thumbnail yet\n")
+                return
+            self._send_bytes(200, "image/png", data, max_age=int(THUMB_TTL))
+            return
         if self.path.startswith("/api/operations"):
             self._send(200, "application/json", json.dumps(resources_operations(), ensure_ascii=False))
             return
@@ -960,6 +1100,13 @@ class Handler(BaseHTTPRequestHandler):
                 return
             result = portal_control(payload)
             self._send(200 if result.get("decision") == "allow" else 400, "application/json", json.dumps(result, ensure_ascii=False))
+            return
+        if self.path.startswith("/api/thumbs/capture"):
+            if not self._control_allowed():
+                self._send(403, "application/json", json.dumps({"ok": False, "error": "control denied"}))
+                return
+            result = capture_one(str(payload.get("url") or ""))
+            self._send(200 if result.get("ok") else 400, "application/json", json.dumps(result, ensure_ascii=False))
             return
         if self.path.startswith("/api/boot/action"):
             if not self._control_allowed():
@@ -1030,6 +1177,14 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _send_bytes(self, status: int, content_type: str, body: bytes, max_age: int = 0) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", f"max-age={max_age}" if max_age else "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def log_message(self, fmt, *args):  # keep journal quiet
         return
 
@@ -1072,6 +1227,10 @@ table.dt th:hover{color:var(--acc)}
 .ds-body{padding:10px 12px}
 .ds-body table{margin:0}
 .ds-json{margin:0;max-height:420px;overflow:auto;background:#0f1620;border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12px}
+img.thumb{display:block;width:128px;height:80px;object-fit:cover;object-position:top left;border:1px solid var(--line);border-radius:5px;background:#0f1620}
+.card img.thumb{width:100%;max-width:320px;height:180px;margin-top:4px}
+.thumb-ask{background:#161b22;color:#8b98a5;border:1px dashed var(--line);border-radius:6px;padding:6px 10px;font-size:11px;cursor:pointer}
+.thumb-ask:hover{color:#c9d1d9;border-color:#3d4653}
 .badge{background:#1b2634;border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:11px;color:var(--dim)}
 .badge.ok{color:var(--ok);border-color:var(--ok)}
 .badge.warn{color:var(--warn);border-color:var(--warn)}
@@ -1083,7 +1242,8 @@ table.dt th:hover{color:var(--acc)}
 .chip{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:11px;color:var(--dim);margin-right:4px}
 .chip.lan{color:#7ee787;border-color:#1d4228}.chip.tls{color:#d2a8ff;border-color:#3a2a4d}.chip.dock{color:#79c0ff;border-color:#1f3a55}
 .dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:0 0 auto;margin-top:5px}
-.ok{background:var(--ok)}.warn{background:var(--warn)}.bad{background:var(--bad)}.idle{background:#30363d}
+.dot.ok,.dot.warn,.dot.bad,.dot.idle{display:inline-block;width:8px;height:8px;border-radius:50%}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}.dot.idle{background:#30363d}
 .links{display:flex;flex-wrap:wrap;gap:6px}.links a{color:var(--acc);text-decoration:none;border:1px solid var(--line);border-radius:7px;padding:3px 8px;font-size:12px}
 .links a:hover{border-color:var(--acc)}
 .meta{color:var(--dim);font-size:11px}
@@ -1140,9 +1300,11 @@ function render(){
   const portals=(state.portals||[]).filter(p=>!q||((p.name+' '+p.port+' '+((p.probe||{}).title||'')).toLowerCase().includes(q)));
   const stateCell=r=>`<span class="dot ${r.dot}"></span> ${esc(r.state)}`;
   const portalCols=[{key:'name',label:'Nazwa'},{key:'port',label:'Port'},{key:'title',label:'Tytuł'},
-    {key:'state',label:'Status',html:stateCell},{key:'links',label:'Otwórz',html:r=>r.links}];
+    {key:'state',label:'Status',html:stateCell},{key:'links',label:'Otwórz',html:r=>r.links},
+    {key:'thumb',label:'Podgląd',html:r=>r.thumb}];
   const portalRow=p=>{const pr=p.probe||{};return {name:p.name,port:p.port,title:pr.title||'',dot:dot(pr),
     state:pr.status?('HTTP '+pr.status):(pr.error||(p.kind==='svc'?'TCP':'brak odpowiedzi HTTP')),
+    thumb:p.thumb&&p.thumb.key?`<img class="thumb" loading="lazy" alt="podgląd ${esc(p.name)}" src="/thumb/${esc(p.thumb.key)}.png" data-url="${esc(p.thumb.url)}" onerror="thumbAsk(this)">`:'—',
     links:(p.urls||[]).map(u=>`<a href="${esc(u.url)}" target="_blank" rel="noreferrer">${esc(u.label)}</a>`).join(' ')}};
   const portalSets=[['pui','Portale (UI)','ui'],['papi','API i usługi','api'],['pctl','Sterowanie','ctl']]
     .map(([key,title,kind])=>{const rows=portals.filter(p=>p.kind===kind).map(portalRow);
@@ -1217,23 +1379,46 @@ function dsRender(key,title,rows,cols,opts){opts=opts||{};const st=DS[key]||{};i
   else if(mode==='panels'){body=`<div class="grid">${rows.map(r=>`<div class="card"><div class="nm">${esc(String(r[cols[0].key]??''))}</div>${cols.slice(1).map(c=>`<div class="meta">${esc(c.label)}: ${c.html?c.html(r):esc(String(r[c.key]??'—'))}</div>`).join('')}${opts.actions?`<div class="links">${opts.actions(r)}</div>`:''}</div>`).join('')||'<div class="empty">brak rekordów</div>'}</div>`}
   else{body=`<table class="dt"><thead><tr>${cols.map(c=>`<th>${esc(c.label)}</th>`).join('')}${opts.actions?'<th>Akcje</th>':''}</tr></thead><tbody>${rows.map(r=>`<tr${opts.rowAttr?' '+opts.rowAttr(r):''}>${cols.map(c=>`<td>${c.html?c.html(r):esc(String(r[c.key]??'—'))}</td>`).join('')}${opts.actions?`<td>${opts.actions(r)}</td>`:''}</tr>`).join('')||`<tr><td colspan="${cols.length+1}" class="empty">brak rekordów</td></tr>`}</tbody></table>`}
   return `<section class="ds" id="ds-${key}"><div class="ds-head"><b>${esc(title)}</b><span class="badge" title="rekordy">${rows.length}</span>${status}<span class="ds-actions">${switcher}<button class="x" title="Zamknij tę sekcję" onclick="dsClose('${key}')">✕</button></span></div><div class="ds-body">${body}</div></section>`;}
+const THUMB_ASKED={};
+function thumbAsk(img){const url=img.getAttribute('data-url')||'';img.removeAttribute('onerror');
+  img.outerHTML=`<button class="thumb-ask" data-url="${esc(url)}" onclick="thumbAsk(this)">▣ podgląd</button>`;
+  thumbCapture(url);}
+async function thumbCapture(url){if(!url)return;const now=Date.now();
+  if(THUMB_ASKED[url]&&now-THUMB_ASKED[url]<60000)return;THUMB_ASKED[url]=now;
+  try{await fetch('/api/thumbs/capture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url})})}catch(e){}}
+async function thumbRefresh(){let n=0;
+  try{const r=await fetch('/api/thumbs',{cache:'no-store'});const j=await r.json();
+    const fresh=new Map((j.items||[]).filter(i=>i.state==='fresh').map(i=>[i.url,String(Math.floor(i.ageSeconds||0))]));
+    document.querySelectorAll('img.thumb').forEach(img=>{const u=img.getAttribute('data-url');if(!fresh.has(u))return;
+      const v=fresh.get(u);if(img.getAttribute('data-v')===v)return;img.setAttribute('data-v',v);
+      img.src=img.src.split('?')[0]+'?v='+v});
+    n=(j.items||[]).filter(i=>i.capturing).length}catch(e){}
+  return n}
+const SAMPLE_MS=10000;
 const SERIES={cpu:'#58a6ff',ram:'#3fb950',swap:'#d29922',gpu:'#bc8cff'};
 let HIST=null;
 async function loadChart(){try{const r=await fetch('/api/metrics/history',{cache:'no-store'});HIST=await r.json()}catch(e){HIST=null}drawChart()}
 function drawChart(){const el=document.getElementById('chart');if(!el)return;
-  if(!HIST||!HIST.samples||HIST.samples.length<2){el.innerHTML='<h2>Zasoby — ostatnia minuta</h2><div class="empty">zbieram próbki (co '+((HIST&&HIST.intervalSeconds)||5)+' s)…</div>';return}
-  const s=HIST.samples,W=900,H=190,P=30,t0=s[0].t,t1=s[s.length-1].t||t0+1,span=Math.max(1,t1-t0);
-  const x=t=>P+(W-2*P)*(t-t0)/span, y=v=>H-P-(H-2*P)*Math.min(100,Math.max(0,(v==null?0:v)))/100;
-  const path=k=>s.filter(d=>d[k]!=null).map((d,i)=>`${i?'L':'M'}${x(d.t).toFixed(1)},${y(d[k]).toFixed(1)}`).join('');
-  const last={},max={};['cpu','ram','swap','gpu'].forEach(k=>{const vals=s.map(d=>d[k]).filter(v=>v!=null);last[k]=vals.length?vals[vals.length-1]:null;max[k]=vals.length?Math.max(...vals):null});
-  el.innerHTML=`<h2>Zasoby — ostatnia minuta (${s.length} próbek / ${HIST.intervalSeconds} s)</h2>
-   <div class="chartwrap"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="CPU, RAM, swap i GPU w procentach">
-    ${[0,50,100].map(v=>`<line x1="${P}" x2="${W-P}" y1="${y(v)}" y2="${y(v)}" stroke="#1f2a37"/><text x="4" y="${y(v)+4}" fill="#8b98a5" font-size="10">${v}%</text>`).join('')}
-    ${['swap','ram','cpu','gpu'].map(k=>`<path d="${path(k)}" fill="none" stroke="${SERIES[k]}" stroke-width="2" stroke-linejoin="round"/>`).join('')}
-    <text x="${P}" y="${H-8}" fill="#8b98a5" font-size="10">-${HIST.windowSeconds} s</text>
-    <text x="${W-P-32}" y="${H-8}" fill="#8b98a5" font-size="10">teraz</text>
+  const iv=(HIST&&HIST.intervalSeconds)||10,win=(HIST&&HIST.windowSeconds)||180,min=Math.round(win/60);
+  if(!HIST||!HIST.samples||HIST.samples.length<2){el.innerHTML=`<h2>Zasoby — ostatnie ${min} min (SVG)</h2><div class="empty">zbieram próbki (co ${iv} s, okno ${win} s)…</div>`;return}
+  const s=HIST.samples,W=900,H=200,P=34,B=22,t0=s[0].t,t1=s[s.length-1].t||t0+1,span=Math.max(1,t1-t0);
+  const x=t=>P+(W-2*P)*(t-t0)/span, y=v=>H-B-(H-B-P)*Math.min(100,Math.max(0,(v==null?0:v)))/100;
+  const seg=k=>{const pts=s.filter(d=>d[k]!=null).map(d=>[x(d.t),y(d[k])]);return pts.length<2?'':pts.map((p,i)=>`${i?'L':'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join('')};
+  const area=k=>{const pts=s.filter(d=>d[k]!=null).map(d=>[x(d.t),y(d[k])]);if(pts.length<2)return '';
+    return pts.map((p,i)=>`${i?'L':'M'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join('')+`L${pts[pts.length-1][0].toFixed(1)},${y(0)}L${pts[0][0].toFixed(1)},${y(0)}Z`};
+  const stat={};['cpu','ram','swap','gpu'].forEach(k=>{const vals=s.map(d=>d[k]).filter(v=>v!=null);
+    stat[k]={last:vals.length?vals[vals.length-1]:null,max:vals.length?Math.max(...vals):null,avg:vals.length?Math.round(vals.reduce((a,b)=>a+b,0)/vals.length):null}});
+  const grid=[0,25,50,75,100].map(v=>`<line x1="${P}" x2="${W-P}" y1="${y(v)}" y2="${y(v)}" stroke="${v%50?'#141b23':'#1f2a37'}"/><text x="6" y="${y(v)+4}" fill="#8b98a5" font-size="10">${v}%</text>`).join('');
+  const ticks=[];for(let back=win;back>=0;back-=60){const tx=t1-back,label=back?(back%60?'':'−'+(back/60)+' min'):'teraz';
+    ticks.push(`<line x1="${x(tx)}" x2="${x(tx)}" y1="${P}" y2="${H-B}" stroke="#141b23"/><text x="${x(tx)-12}" y="${H-6}" fill="#8b98a5" font-size="10">${label}</text>`)}
+  el.innerHTML=`<h2>Zasoby — ostatnie ${min} min (SVG, ${s.length} próbek co ${iv} s)</h2>
+   <div class="chartwrap"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="CPU, RAM, swap i GPU w procentach w czasie">
+    ${grid}${ticks.join('')}
+    ${['swap','ram','cpu','gpu'].map(k=>`<path d="${area(k)}" fill="${SERIES[k]}" fill-opacity="0.10" stroke="none"/>`).join('')}
+    ${['swap','ram','cpu','gpu'].map(k=>`<path d="${seg(k)}" fill="none" stroke="${SERIES[k]}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`).join('')}
+    ${['cpu','ram','swap','gpu'].map(k=>stat[k].last==null?'':`<circle cx="${x(t1)}" cy="${y(stat[k].last)}" r="3" fill="${SERIES[k]}"/>`).join('')}
    </svg></div>
-   <div class="chartlegend">${['cpu','ram','swap','gpu'].map(k=>`<span style="color:${SERIES[k]}">■ ${k.toUpperCase()} ${last[k]==null?'—':last[k]+'%'} <span class="meta">max ${max[k]==null?'—':max[k]+'%'}</span></span>`).join('')}</div>`;
+   <div class="chartlegend">${['cpu','ram','swap','gpu'].map(k=>`<span style="color:${SERIES[k]}">■ ${k.toUpperCase()} ${stat[k].last==null?'—':stat[k].last+'%'} <span class="meta">śr. ${stat[k].avg==null?'—':stat[k].avg+'%'} · max ${stat[k].max==null?'—':stat[k].max+'%'}</span></span>`).join('')}</div>`;
 }
 const SORT={};
 function tsvOf(t){return [...t.rows].map(r=>[...r.cells].map(c=>c.innerText.replace(/\s+/g,' ').trim()).join('\t')).join('\n')+`\n`}
@@ -1291,7 +1476,7 @@ async function releaseSelected(){const ids=[...document.querySelectorAll('.rsel:
   if(!confirm('Zatrzymać '+ids.length+' grup?\n'+ids.join('\n')))return;
   try{const r=await fetch('/api/resources/release',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids,confirm:true})});const j=await r.json();
     alert((j.released||[]).map(x=>x.id+' → '+(x.ok?'ok':x.error)).join('\n')||j.error||'brak zmian');load()}catch(e){alert('błąd: '+e)}}
-load();setInterval(load,10000);
+load();setInterval(load,10000);setInterval(thumbRefresh,10000);setTimeout(thumbRefresh,1500);
 </script></body></html>
 """
 
@@ -1332,8 +1517,8 @@ def _memory_percent() -> tuple[float, float]:
     return ram, swap
 
 
-METRICS_WINDOW_SECONDS = 60
-METRICS_INTERVAL_SECONDS = 5
+METRICS_WINDOW_SECONDS = 180
+METRICS_INTERVAL_SECONDS = 10
 
 
 def sample_metrics(now: float | None = None) -> dict:
