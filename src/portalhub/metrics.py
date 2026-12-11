@@ -109,3 +109,69 @@ def sample(pids: list[int] | tuple = (), *, now: float | None = None,
     for gone in [pid for pid in _LAST if pid not in out]:
         _LAST.pop(gone, None)
     return out
+
+
+_UNITS = {"B": 1 / 1024 / 1024, "KB": 1 / 1024, "kB": 1 / 1024, "MB": 1, "MiB": 1,
+          "GB": 1024, "GiB": 1024, "TB": 1024 * 1024, "TiB": 1024 * 1024}
+_DOCKER_LAST: dict[str, tuple[float, float, float]] = {}
+
+
+def _size_mib(token: str) -> float | None:
+    token = token.strip()
+    for suffix in sorted(_UNITS, key=len, reverse=True):
+        if token.endswith(suffix):
+            try:
+                return float(token[: -len(suffix)]) * _UNITS[suffix]
+            except ValueError:
+                return None
+    return None
+
+
+def container_pids() -> dict[str, int]:
+    """Container name -> init pid, so GPU usage can be attributed to a service."""
+    from . import server
+
+    ids = [line.strip() for line in server.run(["docker", "ps", "-q"], 4.0).splitlines() if line.strip()]
+    if not ids:
+        return {}
+    out = server.run(["docker", "inspect", "--format", "{{.Name}} {{.State.Pid}}"] + ids[:200], 8.0)
+    found: dict[str, int] = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1].isdigit():
+            found[parts[0].lstrip("/")] = int(parts[1])
+    return found
+
+
+def sample_containers(*, now: float | None = None) -> dict[str, dict]:
+    """docker stats for every running container: CPU%, RSS and block IO rate."""
+    import time
+
+    from . import server
+
+    moment = now if now is not None else time.time()
+    rows = server.run(["docker", "stats", "--no-stream", "--format",
+                       "{{.Name}}\\t{{.CPUPerc}}\\t{{.MemUsage}}\\t{{.BlockIO}}"], 12.0)
+    out: dict[str, dict] = {}
+    for line in rows.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 4:
+            continue
+        name, cpu, mem, block = (part.strip() for part in parts[:4])
+        try:
+            cpu_pct = float(cpu.rstrip("%"))
+        except ValueError:
+            cpu_pct = None
+        used = mem.split("/")[0].strip() if mem else ""
+        read_token, _, write_token = block.partition("/")
+        read_mib, write_mib = _size_mib(read_token), _size_mib(write_token) if write_token else None
+        previous = _DOCKER_LAST.get(name)
+        span = max(0.05, moment - previous[0]) if previous else 0
+        read_rate = write_rate = None
+        if previous and read_mib is not None and previous[1] is not None:
+            read_rate = round(max(0.0, read_mib - previous[1]) / span, 2)
+            write_rate = round(max(0.0, (write_mib or 0) - (previous[2] or 0)) / span, 2)
+        _DOCKER_LAST[name] = (moment, read_mib or 0.0, write_mib or 0.0)
+        out[name] = {"name": name, "cpu": cpu_pct, "rssMiB": round(_size_mib(used) or 0, 1),
+                     "readMBs": read_rate, "writeMBs": write_rate, "gpuMiB": None}
+    return out

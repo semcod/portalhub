@@ -583,6 +583,6 @@ def test_catalog_shows_cpu_ram_io_and_gpu_per_service():
     for symbol in ('i-cpu', 'i-ram', 'i-gpu', 'i-io'):
         assert '<symbol id="%s"' % symbol in html, symbol
     # the line names the metric, and says so when nothing could be measured
-    for label in ('CPU tego procesu', 'RAM procesu (RSS)', 'dysk: odczyt / zapis', 'pamięć GPU procesu'):
+    for label in ('CPU tego procesu', 'RAM procesu (RSS)', 'dysk: odczyt / zapis', 'pamiec GPU procesu'):
         assert label in html, label
     assert 'brak pomiaru — proces innego użytkownika' in html

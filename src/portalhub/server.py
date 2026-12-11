@@ -847,8 +847,11 @@ def service_catalog() -> dict:
         pids = {}
     owners = {port: catalog.owner_for_pid(pid) for port, pid in pids.items() if pid}
     usage = proc_usage()
+    docker = container_usage()
     for row in rows:
         row["usage"] = usage.get(row.get("pid") or 0)
+        if row["usage"] is None and row.get("container"):
+            row["usage"] = docker.get(str(row["container"]))
     try:
         stopped = [item for item in docker_containers_all() if not item["running"]]
     except Exception:  # noqa: BLE001 - docker may be absent
@@ -1827,7 +1830,7 @@ function usageLine(r){const u=r.usage||{};
     `<span class="um" title="CPU tego procesu (10 s) · host: ${esc((((state&&state.system)||{}).load||{}).per_cpu||'?')}/CPU">${icon('cpu')}${num(u.cpu)}%</span>`,
     `<span class="um" title="RAM procesu (RSS) · host: ${esc((((state&&state.system)||{}).memory||{}).used_percent||'?')}%">${icon('ram')}${u.rssMiB==null?'—':Math.round(u.rssMiB)+' MiB'}</span>`,
     `<span class="um" title="dysk: odczyt / zapis w ciągu ostatnich 10 s">${icon('io')}${u.readMBs==null?'—':num(u.readMBs)+'/'+num(u.writeMBs)+' MB/s'}</span>`,
-    `<span class="um" title="pamięć GPU procesu (nvidia-smi) · karta: ${esc((((state&&state.system)||{}).gpu||{}).util??'?')}%">${icon('gpu')}${u.gpuMiB==null?'—':Math.round(u.gpuMiB)+' MiB'}</span>`];
+    `<span class="um" title="${r.container?'GPU: docker stats nie podaje pamieci GPU kontenera':'pamiec GPU procesu (nvidia-smi)'} · karta: ${esc((((state&&state.system)||{}).gpu||{}).util??'?')}%">${icon('gpu')}${u.gpuMiB==null?'—':Math.round(u.gpuMiB)+' MiB'}</span>`];
   if(!r.usage)return '<span class="meta">brak pomiaru — proces innego użytkownika (właściciel portu nie jest widoczny)</span>';
   return bits.join(' ')}
 function hostUsage(){const sys=(state&&state.system)||{};const m=sys.memory||{},l=sys.load||{},g=sys.gpu||{};
@@ -2244,6 +2247,7 @@ _NOTIFY_BUSY = False
 
 
 _PROC: dict[int, dict] = {}
+_DOCKER: dict[str, dict] = {}
 
 
 def proc_usage() -> dict[int, dict]:
@@ -2251,12 +2255,22 @@ def proc_usage() -> dict[int, dict]:
     return _PROC
 
 
+def container_usage() -> dict[str, dict]:
+    """Latest per-container usage from ``docker stats`` (containers run as root,
+    so their pids are invisible to ``ss`` and ``/proc`` gives us nothing)."""
+    return _DOCKER
+
+
 def _sample_processes() -> None:
-    global _PROC
+    global _PROC, _DOCKER
     try:
         pids = [item.get("pid") for item in listeners().values() if item.get("pid")]
         _PROC = metrics.sample(pids)
     except Exception:  # noqa: BLE001 - sampling must never kill the sampler
+        pass
+    try:
+        _DOCKER = metrics.sample_containers()
+    except Exception:  # noqa: BLE001
         pass
 
 

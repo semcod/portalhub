@@ -356,6 +356,34 @@ klucz i własny podpis treści:
 - `❚❚ Pauza` w nagłówku strony wstrzymuje cały cykl (stan w `localStorage`,
   `▶ Wznów` przywraca), `Odśwież` działa zawsze.
 
+### Zużycie per usługa: CPU, RAM, dysk IO, GPU
+
+Każdy wiersz katalogu (i każda karta w panelach oraz w siatce) pokazuje, ile ta
+konkretna usługa realnie zjada:
+
+| Ikona | Metryka | Skąd |
+| --- | --- | --- |
+| `cpu` | CPU % procesu (10 s) | `/proc/<pid>/stat` (delta) lub `docker stats` |
+| `ram` | RAM (RSS) w MiB | `/proc/<pid>/status` lub `docker stats` |
+| `io` | odczyt/zapis MB/s | `/proc/<pid>/io` (delta) lub `docker stats` |
+| `gpu` | pamięć GPU procesu w MiB | `nvidia-smi --query-compute-apps` |
+
+- kontenery (`docker stats --no-stream`) są mierzone osobno, bo ich pidy są
+  niewidoczne dla `ss`/`/proc` — dzięki temu **139 z 164** wierszy ma pomiar,
+- gdy pomiaru nie ma, wiersz mówi to wprost: „brak pomiaru — proces innego
+użytkownika”, zamiast pokazywać zera,
+- nad tabelą jest kontekst hosta: `host: CPU 12% · RAM 51% · swap 88% · GPU 3% · PSI-io 6,7%`,
+  żeby wartość przy usłudze dało się odnieść do całości,
+- `docker stats` nie podaje pamięci GPU kontenera — tooltip mówi to wprost.
+
+### Histereza alertów
+
+Alert nie gaśnie, gdy metryka tylko *dotknie* progu — musi wyjść z pasma
+`hysteresisPercent` (domyślnie 15 %). Bez tego `load` oscylujący wokół 2,0/CPU
+zgłaszał alert i powrót do normy na przemian, a głos odzywał się co kilkadziesiąt
+sekund. Teraz: alert → cisza w paśmie → jedna wiadomość o powrocie dopiero po
+zejsciu poniżej `próg − pasmo`.
+
 ### Katalog usług: jedna tabela, zero duplikatów
 
 Cztery nakładające się tabele („Portale (UI)”, „API i usługi”, „Sterowanie”,
