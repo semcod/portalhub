@@ -41,7 +41,10 @@
   body.eco-left{padding-left:72px}
   @media (max-width:760px){nav.eco-menu[data-eco-orientation="left"]{position:static;width:auto;flex-direction:row;flex-wrap:wrap}body.eco-left{padding-left:0}nav.eco-menu[data-eco-orientation="left"] .eco-label{display:inline}nav.eco-menu[data-eco-orientation="left"] .eco-controls{flex-direction:row;margin-left:auto}}
   `;
-  const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
+  const style = document.createElement('style');
+  const nonce = (document.querySelector('script[nonce], style[nonce]') || {}).nonce;
+  if (nonce) style.setAttribute('nonce', nonce);
+  style.textContent = CSS; document.head.appendChild(style);
   const prefs = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } })();
   function save(p){ try { localStorage.setItem(KEY, JSON.stringify(p)); } catch {} }
   function syncLinks(nav){
