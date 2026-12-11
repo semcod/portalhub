@@ -3,8 +3,8 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "portahub"
-version = "0.1.1"
+name = "portalhub"
+version = "0.2.0"
 description = "Local portal, host and willmux VM observation/control hub"
 readme = "README.md"
 license = "Apache-2.0"
@@ -26,7 +26,7 @@ classifiers = [
 dependencies = []
 
 [project.scripts]
-portahub = "portahub.cli:main"
+portalhub = "portalhub.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

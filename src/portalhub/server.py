@@ -26,8 +26,8 @@ from pathlib import Path
 
 from . import willmux
 
-PORT = int(os.environ.get("PORTAHUB_PORT", os.environ.get("PORTAL_HUB_PORT", "18880")))
-BIND = os.environ.get("PORTAHUB_BIND", os.environ.get("PORTAL_HUB_BIND", "0.0.0.0"))
+PORT = int(os.environ.get("PORTALHUB_PORT", os.environ.get("PORTAL_HUB_PORT", "18880")))
+BIND = os.environ.get("PORTALHUB_BIND", os.environ.get("PORTAL_HUB_BIND", "0.0.0.0"))
 STATE_TTL = 5.0
 PROBE_TTL = 30.0
 DISCOVERY_TTL = 10.0
@@ -544,22 +544,64 @@ def _probe_domain(name: str) -> dict:
 
 
 def _system_action(unit: str, action: str) -> dict:
-    allowed_units = {item.strip() for item in os.environ.get("PORTAHUB_UNITS", "").split(",") if item.strip()}
+    allowed_units = {item.strip() for item in os.environ.get("PORTALHUB_UNITS", "").split(",") if item.strip()}
     if not allowed_units:
-        return {"ok": False, "error": "disabled: set PORTAHUB_UNITS to allow specific user units"}
+        return {"ok": False, "error": "disabled: set PORTALHUB_UNITS to allow specific user units"}
     if action not in {"start", "stop", "restart"}:
         return {"ok": False, "error": "action must be start/stop/restart"}
     if unit not in allowed_units:
-        return {"ok": False, "error": f"unit {unit} not in PORTAHUB_UNITS"}
+        return {"ok": False, "error": f"unit {unit} not in PORTALHUB_UNITS"}
     proc = subprocess.run(["systemctl", "--user", action, unit], capture_output=True, text=True, timeout=30)
     return {"ok": proc.returncode == 0, "returncode": proc.returncode,
             "stdout": proc.stdout[-4000:], "stderr": proc.stderr[-4000:]}
 
 
+def menu_state() -> dict:
+    """Compact, cross-origin menu payload for portalmenu embeds."""
+    rows = cached("portals", DISCOVERY_TTL, portal_rows)
+    system = cached("system", STATE_TTL, system_state)
+    vms = cached("vms", 10.0, willmux.fetch_vms)
+    portals = []
+    for row in rows:
+        if row["kind"] == "svc":
+            continue
+        probe = row.get("probe") or {}
+        portals.append({
+            "name": row["name"],
+            "kind": row["kind"],
+            "port": row["port"],
+            "urls": row["urls"],
+            "status": probe.get("status", 0),
+            "title": probe.get("title", ""),
+        })
+    return {
+        "schema": "portalhub.menu/v1",
+        "generated_at": time.strftime("%H:%M:%S"),
+        "host": {"name": socket.gethostname(), "ips": primary_ips()},
+        "health": {
+            "load1": (system.get("load") or {}).get("load1"),
+            "mem_percent": (system.get("memory") or {}).get("used_percent"),
+            "disk_free_gib": (system.get("disk") or {}).get("free_gib"),
+        },
+        "portals": portals,
+        "vms": {
+            "count": len(vms.get("items") or []),
+            "pressure": (vms.get("resources") or {}).get("pressure"),
+            "error": vms.get("error"),
+        },
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "PortalHub/1.0"
 
+    def do_OPTIONS(self):  # noqa: N802 - CORS preflight for read-only menu
+        self._send(204, "text/plain", "", cors=True)
+
     def do_GET(self):  # noqa: N802 - http.server API
+        if self.path.startswith("/api/menu"):
+            self._send(200, "application/json", json.dumps(menu_state(), ensure_ascii=False), cors=True)
+            return
         if self.path.startswith("/api/state"):
             try:
                 payload = build_state()
@@ -577,10 +619,10 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, "text/html; charset=utf-8", INDEX_HTML)
 
     def _control_allowed(self) -> bool:
-        token = os.environ.get("PORTAHUB_TOKEN", "")
+        token = os.environ.get("PORTALHUB_TOKEN", "")
         if token:
-            return hmac.compare_digest(self.headers.get("X-Portahub-Token", ""), token)
-        if os.environ.get("PORTAHUB_CONTROL", "loopback") == "any":
+            return hmac.compare_digest(self.headers.get("X-Portalhub-Token", ""), token)
+        if os.environ.get("PORTALHUB_CONTROL", "loopback") == "any":
             return True
         host = self.client_address[0]
         return host.startswith("127.") or host == "::1"
@@ -598,7 +640,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path.startswith("/api/vms/action"):
             if not self._control_allowed():
-                self._send(403, "application/json", json.dumps({"ok": False, "error": "control denied (loopback or PORTAHUB_TOKEN required)"}))
+                self._send(403, "application/json", json.dumps({"ok": False, "error": "control denied (loopback or PORTALHUB_TOKEN required)"}))
                 return
             result = willmux.control_vm(str(payload.get("id") or ""), str(payload.get("action") or ""))
             _cache.pop("vms", None)
@@ -614,11 +656,15 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._send(404, "application/json", json.dumps({"ok": False, "error": "not found"}))
 
-    def _send(self, status: int, content_type: str, body: str) -> None:
+    def _send(self, status: int, content_type: str, body: str, cors: bool = False) -> None:
         data = body.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", "no-store")
+        if cors:
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -750,7 +796,7 @@ def serve(host: str | None = None, port: int | None = None) -> None:
     host = host or BIND
     port = port or PORT
     server = ThreadingHTTPServer((host, port), Handler)
-    print(f"Portahub on http://{host}:{port}/", flush=True)
+    print(f"Portalhub on http://{host}:{port}/", flush=True)
     server.serve_forever()
 
 

@@ -1,4 +1,4 @@
-"""Command line interface for portahub."""
+"""Command line interface for portalhub."""
 
 from __future__ import annotations
 
@@ -11,17 +11,17 @@ from . import willmux
 try:
     from importlib.metadata import version as _dist_version
 
-    __version__ = _dist_version("portahub")
+    __version__ = _dist_version("portalhub")
 except Exception:  # pragma: no cover - source checkout
     from . import __version__
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="portahub",
+        prog="portalhub",
         description="Local portal and willmux VM observation/control hub.",
     )
-    parser.add_argument("--version", action="version", version=f"portahub {__version__}")
+    parser.add_argument("--version", action="version", version=f"portalhub {__version__}")
     sub = parser.add_subparsers(dest="command")
 
     serve = sub.add_parser("serve", help="start the web UI and API")

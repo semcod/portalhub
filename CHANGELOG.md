@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.2.0] - 2026-12-11
+
+- Renamed the project from `portahub` to `portalhub` (canonical package, CLI and service).
+- Added `/api/menu` with CORS for embeddable `portalmenu` clients.
+
 ## [Unreleased]
 
 ## [0.1.1] - 2026-12-11
@@ -16,4 +21,4 @@
 ## [0.1.0] - 2026-12-11
 
 - Initial release: local portal discovery/status dashboard and willmux VMs
-  observation/control, packaged as `portahub` with CLI and user systemd unit.
+  observation/control, packaged as `portalhub` with CLI and user systemd unit.

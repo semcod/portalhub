@@ -1,4 +1,4 @@
-from portahub import willmux
+from portalhub import willmux
 
 
 def test_fetch_vms_shape(monkeypatch):

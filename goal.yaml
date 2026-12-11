@@ -11,7 +11,7 @@ governance:
     base_branch: main
     require_clean_governance: false
 project:
-  name: portahub
+  name: portalhub
   type:
   - python
   description: Local portal, host and willmux VM observation/control hub.
@@ -29,5 +29,5 @@ strategies:
   python:
     test: pytest tests/ -q
     build: python -m build
-    publish: twine upload --skip-existing dist/portahub-{version}*
+    publish: twine upload --skip-existing dist/portalhub-{version}*
     publish_enabled: true

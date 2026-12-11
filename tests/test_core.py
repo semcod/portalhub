@@ -1,4 +1,4 @@
-from portahub import server
+from portalhub import server
 
 
 def test_listeners_parses_ss(monkeypatch):
@@ -22,17 +22,17 @@ def test_docker_ports_mapping(monkeypatch):
 
 
 def test_system_action_disabled_without_allowlist(monkeypatch):
-    monkeypatch.delenv("PORTAHUB_UNITS", raising=False)
+    monkeypatch.delenv("PORTALHUB_UNITS", raising=False)
     result = server._system_action("subactor-supervisor.service", "restart")
     assert result["ok"] is False
-    assert "PORTAHUB_UNITS" in result["error"]
+    assert "PORTALHUB_UNITS" in result["error"]
 
 
 def test_system_action_allowlist(monkeypatch):
-    monkeypatch.setenv("PORTAHUB_UNITS", "demo.service")
+    monkeypatch.setenv("PORTALHUB_UNITS", "demo.service")
     monkeypatch.setattr(server.subprocess, "run", lambda *a, **k: type("P", (), {"returncode": 1, "stdout": "", "stderr": "denied"})())
     result = server._system_action("other.service", "restart")
-    assert result["ok"] is False and "not in PORTAHUB_UNITS" in result["error"]
+    assert result["ok"] is False and "not in PORTALHUB_UNITS" in result["error"]
 
 
 def test_cached_reuses_value():
@@ -47,3 +47,19 @@ def test_ui_contains_vms_section_and_control_route():
     assert "VMs (willmux" in server.INDEX_HTML
     assert "/api/vms/action" in server.INDEX_HTML
     assert "vmAction(" in server.INDEX_HTML
+
+
+def test_menu_state_shape(monkeypatch):
+    server._cache.clear()
+    monkeypatch.setattr(server, "portal_rows", lambda: [{
+        "name": "Demo UI", "kind": "ui", "port": 1234,
+        "urls": [{"label": "localhost", "url": "http://127.0.0.1:1234/"}],
+        "probe": {"status": 200, "title": "Demo"},
+    }, {"name": "db", "kind": "svc", "port": 5432, "urls": [], "probe": {}}])
+    monkeypatch.setattr(server, "system_state", lambda: {"load": {"load1": 1.0}, "memory": {"used_percent": 10.0}, "disk": {"free_gib": 20.0}})
+    monkeypatch.setattr(server.willmux, "fetch_vms", lambda **k: {"items": [{"id": "docker:a"}], "resources": {"pressure": "low"}, "error": None})
+    payload = server.menu_state()
+    assert payload["schema"] == "portalhub.menu/v1"
+    assert [p["name"] for p in payload["portals"]] == ["Demo UI"]
+    assert payload["vms"]["count"] == 1
+    assert payload["health"]["load1"] == 1.0

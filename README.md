@@ -1,4 +1,4 @@
-# portahub
+# portalhub
 
 
 ## AI Cost Tracking
@@ -31,8 +31,8 @@ Wspólne menu i panel kontroli dla **wszystkich lokalnych portali** oraz **VMs w
 ## Instalacja
 
 ```bash
-pip install portahub
-portahub serve            # http://127.0.0.1:18880/
+pip install portalhub
+portalhub serve            # http://127.0.0.1:18880/
 ```
 
 Z LAN: `http://<ip-hosta>:18880/`.
@@ -40,36 +40,36 @@ Z LAN: `http://<ip-hosta>:18880/`.
 ## CLI
 
 ```bash
-portahub serve [--host 0.0.0.0 --port 18880]
-portahub status           # JSON: system
-portahub scan             # JSON: portale + system
-portahub vms [--json] [--remote]
-portahub vm-action <vm_id> <action>   # np. docker:hw-tic249 freeze
+portalhub serve [--host 0.0.0.0 --port 18880]
+portalhub status           # JSON: system
+portalhub scan             # JSON: portale + system
+portalhub vms [--json] [--remote]
+portalhub vm-action <vm_id> <action>   # np. docker:hw-tic249 freeze
 ```
 
 ## Konfiguracja (env)
 
 | Zmienna | Znaczenie |
 |---|---|
-| `PORTAHUB_PORT` / `PORTAHUB_BIND` | port i adres UI (domyślnie `18880`, `0.0.0.0`) |
-| `PORTAHUB_WILLMUX` | bazowy URL willmux (domyślnie `https://127.0.0.1:7070`) |
-| `PORTAHUB_CONTROL` | `loopback` (domyślnie) lub `any` dla akcji z LAN |
-| `PORTAHUB_TOKEN` | jeśli ustawiony, akcje wymagają nagłówka `X-Portahub-Token` |
-| `PORTAHUB_UNITS` | lista unitów user dopuszczonych do start/stop/restart |
-| `PORTAHUB_WILLMUX_TIMEOUT` | timeout API VMs w sekundach (domyślnie 6) |
+| `PORTALHUB_PORT` / `PORTALHUB_BIND` | port i adres UI (domyślnie `18880`, `0.0.0.0`) |
+| `PORTALHUB_WILLMUX` | bazowy URL willmux (domyślnie `https://127.0.0.1:7070`) |
+| `PORTALHUB_CONTROL` | `loopback` (domyślnie) lub `any` dla akcji z LAN |
+| `PORTALHUB_TOKEN` | jeśli ustawiony, akcje wymagają nagłówka `X-Portalhub-Token` |
+| `PORTALHUB_UNITS` | lista unitów user dopuszczonych do start/stop/restart |
+| `PORTALHUB_WILLMUX_TIMEOUT` | timeout API VMs w sekundach (domyślnie 6) |
 
 **Bezpieczeństwo:** UI jest tylko do odczytu. Akcje (VM i opcjonalnie systemd) są
-domyślnie dozwolone wyłącznie z loopbacku; z LAN wymagają `PORTAHUB_TOKEN` lub
-`PORTAHUB_CONTROL=any`. Kontrola systemd jest wyłączona, dopóki nie ustawisz
-`PORTAHUB_UNITS`. VM actions są ograniczone do listy `actions` zwróconej przez willmux.
+domyślnie dozwolone wyłącznie z loopbacku; z LAN wymagają `PORTALHUB_TOKEN` lub
+`PORTALHUB_CONTROL=any`. Kontrola systemd jest wyłączona, dopóki nie ustawisz
+`PORTALHUB_UNITS`. VM actions są ograniczone do listy `actions` zwróconej przez willmux.
 
 ## systemd (user)
 
 ```bash
 mkdir -p ~/.config/systemd/user
-cp systemd/portahub.service ~/.config/systemd/user/
+cp systemd/portalhub.service ~/.config/systemd/user/
 systemctl --user daemon-reload
-systemctl --user enable --now portahub
+systemctl --user enable --now portalhub
 ```
 
 ## Rozwój

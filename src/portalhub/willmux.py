@@ -9,8 +9,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-BASE = os.environ.get("PORTAHUB_WILLMUX", "https://127.0.0.1:7070").rstrip("/")
-TIMEOUT = float(os.environ.get("PORTAHUB_WILLMUX_TIMEOUT", "6"))
+BASE = os.environ.get("PORTALHUB_WILLMUX", "https://127.0.0.1:7070").rstrip("/")
+TIMEOUT = float(os.environ.get("PORTALHUB_WILLMUX_TIMEOUT", "6"))
 ALLOWED_ACTIONS = {
     "start", "stop", "restart", "freeze", "resume", "pause", "unpause", "delete", "attach",
 }
@@ -30,7 +30,7 @@ def _request(path: str, *, method: str = "GET", payload: dict | None = None,
         headers={
             "Accept": "application/json",
             "Content-Type": "application/json",
-            "User-Agent": "portahub/0.1",
+            "User-Agent": "portalhub/0.1",
         },
     )
     with urllib.request.urlopen(

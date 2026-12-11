@@ -1,0 +1,15 @@
+[Unit]
+Description=Portalhub - local portals and willmux VMs observation/control
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env portalhub serve
+Environment=PORTALHUB_PORT=18880
+Environment=PORTALHUB_BIND=0.0.0.0
+Restart=always
+RestartSec=3
+Nice=5
+
+[Install]
+WantedBy=default.target
