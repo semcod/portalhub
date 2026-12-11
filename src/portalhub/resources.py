@@ -53,6 +53,8 @@ Runner = Callable[[Sequence[str], float], str]
 _CPU: dict[str, int] = {}
 _ACTIVITY: dict[str, tuple[float, int]] = {}
 ACTIVE_CPU_MS = float(os.environ.get("PORTALHUB_ACTIVE_CPU_MS", "50"))
+ACTIVE_PERCENT = float(os.environ.get("PORTALHUB_ACTIVE_PERCENT", "5"))
+TICKING_PERCENT = float(os.environ.get("PORTALHUB_TICKING_PERCENT", "0.5"))
 
 
 def _run(args: Sequence[str], timeout: float = 5.0) -> str:
@@ -169,11 +171,15 @@ def _activity(units: Sequence[str]) -> dict[str, dict[str, Any] | None]:
             continue
         elapsed = max(0.001, now - previous[0])
         delta_ms = max(0.0, (cpu - previous[1]) / 1e6)
+        percent = round(100 * delta_ms / (elapsed * 1000), 2)
         result[unit] = {
             "cpuMs": round(delta_ms, 1),
             "elapsedS": round(elapsed, 1),
-            "idleS": round(elapsed, 1) if delta_ms == 0 else 0.0,
-            "active": delta_ms > ACTIVE_CPU_MS,
+            "cpuPercent": percent,
+            # A terminal UI ticks a little even when nobody works in it, so a
+            # millisecond count alone is not evidence of work.
+            "active": percent >= ACTIVE_PERCENT,
+            "ticking": TICKING_PERCENT <= percent < ACTIVE_PERCENT,
         }
     return result
 
@@ -185,16 +191,20 @@ def importance(group: Mapping[str, Any], activity: Mapping[str, Any] | None) -> 
     if activity is None:
         return "unknown", "pierwszy pomiar — odśwież za chwilę, żeby zmierzyć aktywność"
     if activity.get("active"):
-        return "keep", (
-            f"aktywna: {activity['cpuMs']} ms CPU w {activity['elapsedS']} s"
+        return "keep", f"pracuje: {activity.get('cpuPercent', 0)}% CPU"
+    swap_mib = float(group.get("swapMiB") or 0.0)
+    if activity.get("ticking") and swap_mib >= 500:
+        return "optional", (
+            f"ledwo drga ({activity.get('cpuPercent', 0)}% CPU), a trzyma {swap_mib:.0f} MiB swapu"
+            " — to zwykle porzucona sesja"
         )
     priority = str(group.get("priority") or "")
     if priority in {"disposable", "low"}:
         return "release-first", (
-            f"bezczynna ({activity['elapsedS']} s bez CPU) i priorytet {priority} — pierwsza do zwolnienia"
+            f"bezczynna ({activity.get('cpuPercent', 0)}% CPU) i priorytet {priority} — pierwsza do zwolnienia"
         )
     return "optional", (
-        f"bezczynna ({activity['elapsedS']} s bez CPU), ale priorytet {priority} — tylko gdy brak innych"
+        f"bezczynna ({activity.get('cpuPercent', 0)}% CPU), ale priorytet {priority} — tylko gdy brak innych"
     )
 
 

@@ -117,11 +117,14 @@ def test_release_refuses_a_protected_unit_and_stops_the_rest():
 
 def test_importance_keeps_working_apps_and_frees_idle_low_priority_ones():
     assert resources.importance({"protected": True}, None)[0] == "keep"
-    active = {"cpuMs": 120.0, "elapsedS": 5.0, "active": True}
+    active = {"cpuMs": 120.0, "elapsedS": 5.0, "cpuPercent": 9.0, "active": True}
     level, reason = resources.importance({"priority": "disposable"}, active)
-    assert level == "keep" and "aktywna" in reason
-    idle = {"cpuMs": 0.0, "elapsedS": 12.0, "active": False}
+    assert level == "keep" and "pracuje" in reason
+    idle = {"cpuMs": 0.0, "elapsedS": 12.0, "cpuPercent": 0.0, "active": False}
     assert resources.importance({"priority": "disposable"}, idle)[0] == "release-first"
+    ticking = {"cpuMs": 120.0, "elapsedS": 16.0, "cpuPercent": 0.75, "active": False, "ticking": True}
+    level, reason = resources.importance({"priority": "normal", "swapMiB": 4200.0}, ticking)
+    assert level == "optional" and "4200 MiB" in reason
     assert resources.importance({"priority": "high"}, idle)[0] == "optional"
     assert resources.importance({"priority": "low"}, None)[0] == "unknown"
 
