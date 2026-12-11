@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+- Group resource release with per-application priorities, swap first:
+  `/api/resources` (groups, priority, swap, plan) and `/api/resources/release`
+  (ids + confirm, loopback or token). `critical` groups are never released.
+- One batched `systemctl show` for all units: the panel builds in 0.5 s
+  instead of 8 s, and `Id=` (printed last by systemd) is parsed per block.
+
 ## [0.2.0] - 2026-12-11
 
 - Renamed the project from `portahub` to `portalhub` (canonical package, CLI and service).

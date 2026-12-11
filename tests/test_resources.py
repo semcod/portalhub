@@ -1,0 +1,115 @@
+"""Group release and per-application priorities (swap first)."""
+
+from __future__ import annotations
+
+import json
+
+from portalhub import resources
+
+
+def _runner(table):
+    """Fake `systemctl` that answers MemorySwapCurrent/MemoryCurrent from `table`."""
+
+    def run(args, timeout=5.0):
+        if args[:4] == ["systemctl", "--user", "list-units", "--type=service"]:
+            return "\n".join(name for name in table) + "\n"
+        if args[:3] == ["systemctl", "--user", "show"]:
+            names = [a for a in args[3:] if not a.startswith("-") and a not in {"Id", "MemorySwapCurrent", "MemoryCurrent"}]
+            blocks = []
+            for name in names:
+                swap, mem = table.get(name, (0, 0))
+                blocks.append(
+                    f"Id={name}\nMemorySwapCurrent={int(swap * 1048576)}\nMemoryCurrent={int(mem * 1048576)}\n"
+                )
+            return "\n".join(blocks)
+        return ""
+
+    return run
+
+
+class PriorityTests:
+    pass
+
+
+def test_priority_longest_pattern_wins():
+    table = {"shs-*": "high", "shs-watchdog*": "critical", "*": "low"}
+    assert resources.priority_for("shs-watchdog.service", table) == "critical"
+    assert resources.priority_for("shs-repo-worker.service", table) == "high"
+    assert resources.priority_for("unmatched.service", table) == "low"
+
+
+def test_default_priorities_protect_the_console_and_the_ledger():
+    assert resources.priority_for("portalhub.service") == "critical"
+    assert resources.priority_for("urtlog-api.service") == "critical"
+    assert resources.priority_for("shs-watchdog.service") == "high"
+    assert resources.priority_for("ollama-gate.service") == "disposable"
+
+
+def test_operator_overrides_round_trip(tmp_path):
+    path = tmp_path / "priorities.json"
+    resources.save_priorities({"my-app*": "disposable", "bad*": "nonsense"}, path)
+    assert json.loads(path.read_text()) == {"my-app*": "disposable"}
+    assert resources.load_priorities(path)["my-app*"] == "disposable"
+
+
+def test_collect_orders_lowest_priority_first_and_biggest_swap_inside_it():
+    table = {
+        "portalhub.service": (100, 200),
+        "c2004-koru.service": (1500, 100),
+        "koru-lane.service": (900, 100),
+        "ollama.service": (0, 500),
+    }
+    groups = resources.collect(priorities=resources.DEFAULT_PRIORITIES, run=_runner(table))
+    assert [g["name"] for g in groups] == [
+        "ollama.service", "c2004-koru.service", "koru-lane.service", "portalhub.service",
+    ]
+    assert groups[0]["priority"] == "disposable"
+    assert groups[-1]["protected"] is True
+
+
+def test_plan_stops_once_the_target_swap_is_reachable():
+    groups = [
+        {"id": "unit:a", "name": "a.service", "priority": "disposable", "weight": 4, "swapMiB": 600.0, "action": "systemctl --user stop a.service"},
+        {"id": "unit:b", "name": "b.service", "priority": "low", "weight": 3, "swapMiB": 600.0, "action": "systemctl --user stop b.service"},
+        {"id": "unit:c", "name": "c.service", "priority": "high", "weight": 1, "swapMiB": 900.0, "action": "systemctl --user stop c.service"},
+    ]
+    plan = resources.plan(groups, current_swap_percent=90.0, target_swap_percent=88.0, swap_total_gib=40.0)
+    assert plan["neededSwapMiB"] == 819.2
+    assert plan["plannedSwapMiB"] == 1200.0
+    assert [step["name"] for step in plan["steps"]] == ["a.service", "b.service"]
+    assert plan["dryRun"] is True
+
+
+def test_plan_never_touches_critical_or_below_the_floor():
+    groups = [
+        {"id": "unit:portalhub.service", "name": "portalhub.service", "priority": "critical", "weight": 0, "swapMiB": 5000.0, "protected": True, "action": "systemctl --user stop portalhub.service"},
+        {"id": "unit:high.service", "name": "high.service", "priority": "high", "weight": 1, "swapMiB": 5000.0, "action": "systemctl --user stop high.service"},
+        {"id": "unit:low.service", "name": "low.service", "priority": "low", "weight": 3, "swapMiB": 100.0, "action": "systemctl --user stop low.service"},
+    ]
+    plan = resources.plan(groups, priority_floor="normal")
+    assert [step["name"] for step in plan["steps"]] == ["low.service"]
+
+
+def test_release_requires_confirm():
+    result = resources.release([{"id": "x", "action": "systemctl --user stop a.service"}], confirm=False)
+    assert result["ok"] is False and "confirm" in result["error"]
+
+
+def test_release_refuses_a_protected_unit_and_stops_the_rest():
+    called = []
+
+    def run(args, timeout=5.0):
+        called.append(args)
+        return ""
+
+    result = resources.release(
+        [
+            {"id": "unit:urtlog-api.service", "action": "systemctl --user stop urtlog-api.service"},
+            {"id": "unit:ollama.service", "action": "systemctl --user stop ollama.service"},
+        ],
+        confirm=True,
+        run=run,
+    )
+    assert [item["ok"] for item in result["released"]] == [False, True]
+    assert called == [["systemctl", "--user", "stop", "ollama.service"]]
+    assert result["count"] == 2

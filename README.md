@@ -26,6 +26,40 @@ Wspólne menu i panel kontroli dla **wszystkich lokalnych portali** oraz **VMs w
 - **VMs (willmux)** — lista z `/api/vms`, stan, CPU/RAM, porty, `novnc_url`,
   oraz akcje oferowane przez willmux (`freeze`, `stop`, …). Link do `/vms`.
 
+## Zwalnianie zasobów (grupy + priorytety, swap najpierw)
+
+Panel **Zwalnianie zasobów** grupuje działające unity użytkownika i pokazuje, ile
+swapu trzyma każda z nich. Zaznaczasz grupy i zwalniasz je jednym przyciskiem;
+plan liczy, ile swapu trzeba oddać, żeby zejść do celu.
+
+Priorytety (`critical`, `high`, `normal`, `low`, `disposable`) decydują o
+kolejności — `disposable` idzie pierwsze, `critical` nigdy nie jest ruszane:
+
+| Priorytet | Domyślnie |
+| --- | --- |
+| `critical` | `portalhub*`, `urtlog*`, `subactor-hostguard*`, `fixos-guard*` |
+| `high` | `shs-watchdog*`, `shs-*`, `willmux*`, `validator*` |
+| `normal` | `monag-*`, `fixos-*`, `subactor-*` |
+| `low` | `c2004-*`, `koru-*`, `oqllm*` |
+| `disposable` | `ollama*`, `twinpilot-*`, `snap.opencode*`, Chrome |
+
+Własne nadpisania (wzorce glob, najdłuższy wygrywa):
+
+```json
+// ~/.config/portalhub/priorities.json
+{"moj-agent*": "disposable", "baza*": "critical"}
+```
+
+```bash
+curl -s http://127.0.0.1:18880/api/resources | jq '.plan, .swap'
+curl -s -X POST http://127.0.0.1:18880/api/resources/release   -H 'Content-Type: application/json'   -d '{"ids":["unit:ollama.service"],"confirm":true}'
+```
+
+Bezpieczeństwo: klient wysyła **identyfikatory**, nigdy komendy; serwer
+przelicza plan z aktualnego stanu i odmawia dla `critical`. Wymagane
+`confirm=true`, a sterowanie działa tylko z loopback (albo z `PORTALHUB_TOKEN`).
+Cel swapu: `PORTALHUB_SWAP_TARGET` (domyślnie 80%).
+
 ## Instalacja
 
 ```bash

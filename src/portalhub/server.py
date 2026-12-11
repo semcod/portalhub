@@ -24,7 +24,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import bootcron, willmux
+from . import bootcron, resources, willmux
 from .boot_page import BOOT_HTML
 from .integrations_page import INTEGRATIONS_HTML
 
@@ -165,6 +165,61 @@ def cached(key: str, ttl: float, builder):
     value = builder()
     _cache[key] = (now, value)
     return value
+
+
+def _swap_context() -> dict[str, float]:
+    """Live swap numbers for the release plan (percent, total GiB)."""
+    values: dict[str, int] = {}
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            parts = line.split()
+            if len(parts) >= 2 and parts[0].endswith(":"):
+                values[parts[0][:-1]] = int(parts[1])
+    except (OSError, ValueError):
+        pass
+    total = values.get("SwapTotal", 0)
+    free = values.get("SwapFree", 0)
+    percent = round(100 * (1 - free / total), 1) if total else 0.0
+    return {"swapPercent": percent, "swapTotalGiB": round(total / 1024**2, 1)}
+
+
+def resources_snapshot() -> dict:
+    """Groups with priority and swap, plus a default release plan. Read-only."""
+
+    def build() -> dict:
+        groups = resources.collect()
+        context = _swap_context()
+        plan = resources.plan(
+            groups,
+            current_swap_percent=context["swapPercent"],
+            target_swap_percent=float(os.environ.get("PORTALHUB_SWAP_TARGET", "80")),
+            swap_total_gib=context["swapTotalGiB"],
+        )
+        return {
+            "schema": "wellmanifest.portalhub/resources/v1",
+            "groups": groups,
+            "plan": plan,
+            "swap": context,
+            "priorities": resources.PRIORITIES,
+        }
+
+    return cached("resources", 5.0, build)
+
+
+def resources_release(ids: list[str], *, confirm: bool) -> dict:
+    """Stop the selected groups. The client sends ids, never commands."""
+    wanted = {str(item) for item in ids if item}
+    groups = resources.collect()
+    by_id = {group["id"]: group for group in groups}
+    steps = [
+        {"id": gid, "name": by_id[gid]["name"], "priority": by_id[gid]["priority"],
+         "swapMiB": by_id[gid]["swapMiB"], "action": by_id[gid]["action"]}
+        for gid in sorted(wanted)
+        if gid in by_id
+    ]
+    result = resources.release(steps, confirm=confirm)
+    _cache.pop("resources", None)
+    return result
 
 
 def primary_ips() -> list[dict]:
@@ -737,6 +792,14 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send(200, "application/json", json.dumps(payload, ensure_ascii=False))
             return
+        if self.path.startswith("/api/resources"):
+            try:
+                payload = resources_snapshot()
+            except Exception as error:  # noqa: BLE001
+                self._send(500, "application/json", json.dumps({"error": str(error)}))
+                return
+            self._send(200, "application/json", json.dumps(payload, ensure_ascii=False))
+            return
         if self.path.startswith("/healthz"):
             self._send(200, "text/plain", "ok\n")
             return
@@ -805,6 +868,17 @@ class Handler(BaseHTTPRequestHandler):
                 return
             result = willmux.control_vm(str(payload.get("id") or ""), str(payload.get("action") or ""))
             _invalidate_vms()
+            self._send(200 if result.get("ok") else 400, "application/json", json.dumps(result, ensure_ascii=False))
+            return
+        if self.path.startswith("/api/resources/release"):
+            if not self._control_allowed():
+                self._send(403, "application/json", json.dumps({"ok": False, "error": "control denied"}))
+                return
+            ids = payload.get("ids")
+            if not isinstance(ids, list) or not ids:
+                self._send(400, "application/json", json.dumps({"ok": False, "error": "ids[] required"}))
+                return
+            result = resources_release([str(item) for item in ids], confirm=bool(payload.get("confirm")))
             self._send(200 if result.get("ok") else 400, "application/json", json.dumps(result, ensure_ascii=False))
             return
         if self.path.startswith("/api/system/action"):
@@ -934,6 +1008,7 @@ function render(){
   app.innerHTML=`
     <div class="tiles">${tiles.map(([k,v])=>`<div class="tile"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`).join('')}</div>
     ${alertHtml}
+    <div id="resources"></div>
     ${vmHtml}
     ${section('Problemy',problems.length?'<table>'+problems.map(p=>`<tr><td>${esc(p)}</td></tr>`).join('')+'</table>':'<div class="empty">Brak failed/restart-loop</div>')}
     ${portalHtml||'<div class="empty">Brak portali</div>'}
@@ -944,10 +1019,26 @@ function render(){
     <div class="meta" style="margin-top:10px">${ur}</div>`;
   document.getElementById('stamp').textContent='akt. '+state.generated_at;
 }
-async function load(){try{const r=await fetch('/api/state',{cache:'no-store'});state=await r.json();render()}catch(e){document.getElementById('stamp').textContent='błąd: '+e}}
+async function load(){try{const r=await fetch('/api/state',{cache:'no-store'});state=await r.json();render();loadResources()}catch(e){document.getElementById('stamp').textContent='błąd: '+e}}
 document.getElementById('q').addEventListener('input',e=>{q=e.target.value.toLowerCase();render()});
 document.getElementById('refresh').addEventListener('click',load);
 async function vmAction(id,action){if(!confirm('Wykonać '+action+' na '+id+'?'))return;try{const r=await fetch('/api/vms/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,action})});const j=await r.json();alert(JSON.stringify(j));load()}catch(e){alert('błąd: '+e)}}
+let RES=null;
+async function loadResources(){try{const r=await fetch('/api/resources',{cache:'no-store'});RES=await r.json()}catch(e){RES={error:String(e)}}renderResources()}
+function renderResources(){const el=document.getElementById('resources');if(!el)return;if(!RES){el.innerHTML='';return}
+  if(RES.error){el.innerHTML='<h2>Zwalnianie zasobów</h2><div class="alert">'+esc(RES.error)+'</div>';return}
+  const gs=RES.groups||[],sw=RES.swap||{},pl=RES.plan||{};
+  const rows=gs.map(g=>`<tr><td><input type="checkbox" class="rsel" value="${esc(g.id)}" ${g.protected?'disabled':''}></td><td>${esc(g.name)}</td><td>${esc(g.priority)}</td><td>${g.swapMiB?g.swapMiB+' MiB':'—'}</td><td class="meta">${g.protected?'chronione':'—'}</td></tr>`).join('');
+  el.innerHTML=`<h2>Zwalnianie zasobów — swap ${sw.swapPercent??'?'}%, cel ${pl.targetSwapPercent??'?'}%</h2>
+    <div class="meta">plan: ${pl.plannedSwapMiB??0} MiB z ${(pl.steps||[]).length} grup, od priorytetu ${esc(pl.priorityFloor||'')} w dół</div>
+    <table><tr><th><input type="checkbox" id="rall"></th><th>Grupa</th><th>Priorytet</th><th>Swap</th><th></th></tr>${rows||'<tr><td colspan="5" class="empty">brak grup</td></tr>'}</table>
+    <div class="links" style="margin-top:8px"><button onclick="releaseSelected()">Zwolnij zaznaczone</button> <button onclick="loadResources()">Odśwież</button></div>`;
+  const all=document.getElementById('rall');if(all)all.onchange=()=>document.querySelectorAll('.rsel').forEach(c=>{if(!c.disabled)c.checked=all.checked});}
+async function releaseSelected(){const ids=[...document.querySelectorAll('.rsel:checked')].map(c=>c.value);
+  if(!ids.length){alert('Zaznacz grupy do zwolnienia');return}
+  if(!confirm('Zatrzymać '+ids.length+' grup?\n'+ids.join('\n')))return;
+  try{const r=await fetch('/api/resources/release',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids,confirm:true})});const j=await r.json();
+    alert((j.released||[]).map(x=>x.id+' → '+(x.ok?'ok':x.error)).join('\n')||j.error||'brak zmian');load()}catch(e){alert('błąd: '+e)}}
 load();setInterval(load,10000);
 </script></body></html>
 """
