@@ -88,6 +88,23 @@ Cel swapu: `PORTALHUB_SWAP_TARGET` (domyślnie 80%).
 
 ### Podglądy URL (miniatury, cache 10 min)
 
+#### Przeglądarka miniatur (siatka 2 kolumn)
+
+Klik w dowolną miniaturę (tabela lub panele) albo w przycisk **▣ Miniatury**
+otwiera pełnoekranową przeglądarkę:
+
+- **2 kolumny** szerokich miniatur (`repeat(2, minmax(0,1fr))`, na wąskim ekranie
+  jedna kolumna), tło nieprzezroczyste, `Esc` zamyka,
+- pod każdą miniaturą **jedna linia informacji z ikonografiką**:
+  `● status ▪ :port ■ kontener/proces ▪ rodzaj ▸ tytuł ▪ wiek podglądu ▸ otwórz ↻`
+  (kropka = HTTP/TCP, `▪` = pole, `■` = kontener, `▸` = link, `↻` = odśwież tę miniaturę),
+- klik w miniaturę **powiększa** ją na całą szerokość siatki (`grid-column:1/-1`),
+- kolejność: kliknięta miniatura, potem świeże (`fresh`), na końcu brakujące —
+  brakująca pokazuje `▣ pobierz podgląd` zamiast pustego obrazka,
+- `↻ Odśwież` w nagłówku zamawia nowe zrzuty wszystkich portali (`/api/thumbs`).
+
+
+
 Każdy portal z adresem `http://` dostaje miniaturę strony w kolumnie **Podgląd**
 (tabela i panele). Miniatura nie jest osadzonym `iframe` — to zrzut zrzutu
 ekranu z lokalnego cache:

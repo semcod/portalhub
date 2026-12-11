@@ -1261,7 +1261,21 @@ table.dt th:hover{color:var(--acc)}
 .ds-body{padding:10px 12px}
 .ds-body table{margin:0}
 .ds-json{margin:0;max-height:420px;overflow:auto;background:#0f1620;border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12px}
-img.thumb{display:block;width:128px;height:80px;object-fit:cover;object-position:top left;border:1px solid var(--line);border-radius:5px;background:#0f1620}
+img.thumb{display:block;width:128px;height:80px;object-fit:cover;object-position:top left;border:1px solid var(--line);border-radius:5px;background:#0f1620;cursor:zoom-in}
+img.thumb:hover{border-color:var(--acc)}
+#lb{position:fixed;inset:0;background:#05080c;display:none;z-index:60;overflow:auto;padding:14px 18px 28px}
+#lb.on{display:block}
+.lb-head{display:flex;gap:10px;align-items:center;flex-wrap:wrap;position:sticky;top:0;background:#0b0f14;padding:8px 0 10px;border-bottom:1px solid var(--line);margin-bottom:14px;z-index:2}
+.lb-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+@media (max-width:900px){.lb-grid{grid-template-columns:1fr}}
+.lb-card{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.lb-card.on{border-color:var(--acc);box-shadow:0 0 0 1px var(--acc)}
+.lb-card.wide{grid-column:1/-1}
+.lb-card img{display:block;width:100%;height:auto;max-height:46vh;object-fit:cover;object-position:top left;background:#0f1620;cursor:zoom-out}
+.lb-card.wide img{max-height:72vh;cursor:zoom-in}
+.lb-line{display:flex;gap:8px;align-items:center;padding:7px 10px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lb-line .dot{margin-top:0}
+.lb-line a{color:var(--acc);text-decoration:none;flex:0 0 auto}
 .card img.thumb{width:100%;max-width:320px;height:180px;margin-top:4px}
 .thumb-ask{background:#161b22;color:#8b98a5;border:1px dashed var(--line);border-radius:6px;padding:6px 10px;font-size:11px;cursor:pointer}
 .thumb-ask:hover{color:#c9d1d9;border-color:#3d4653}
@@ -1302,11 +1316,21 @@ summary{cursor:pointer;color:var(--dim)}pre{white-space:pre-wrap;font-size:12px;
 </style></head><body>
 <header><div class="hrow">
   <div><h1>Portal Hub</h1><div class="sub" id="hostline">wykrywanie portali…</div></div>
-  <div class="hrow"><a class="navbtn" href="/integrations">Integracje</a><a class="navbtn" href="/boot">Start &amp; Cron</a><input id="q" placeholder="Szukaj we wszystkich danych: nazwa, port, tytuł, VM, timer, proces, grupa… (/ — fokus, Esc — czyść)"><span class="qcount" id="qcount"></span>
+  <div class="hrow"><a class="navbtn" href="/integrations">Integracje</a><a class="navbtn" href="/boot">Start &amp; Cron</a><button class="navbtn" id="gallery" onclick="openGallery()" title="Przeglądaj miniatury portali w siatce 2 kolumn">▣ Miniatury</button><input id="q" placeholder="Szukaj we wszystkich danych: nazwa, port, tytuł, VM, timer, proces, grupa… (/ — fokus, Esc — czyść)"><span class="qcount" id="qcount"></span>
   <button id="pause" title="Zatrzymaj automatyczne odświeżanie (stan zapamiętany)">❚❚ Pauza</button>
   <button id="refresh">Odśwież</button><span class="stamp" id="stamp"></span></div>
 </div></header>
 <main id="app"><div class="empty">Ładowanie…</div></main>
+<div id="lb" aria-hidden="true">
+  <div class="lb-head"><b id="lb-title">Miniatury portali</b><span class="badge" id="lb-count">0</span>
+    <span class="meta" id="lb-hint">klik w miniaturę = powiększ · Esc zamyka · ▸ otwiera stronę</span>
+    <span class="ds-actions" style="margin-left:auto">
+      <button onclick="refreshGallery()" title="Odśwież wszystkie miniatury">↻ Odśwież</button>
+      <button class="x" onclick="closeGallery()" title="Zamknij (Esc)">✕</button>
+    </span>
+  </div>
+  <div class="lb-grid" id="lb-grid"></div>
+</div>
 <footer>tylko odczyt · <span id="cadence">auto-odświeżanie 10 s</span> · próbki zasobów 10 s / okno 3 min · miniatury 10 min · Portal Hub 1.0</footer>
 <script>
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -1386,7 +1410,7 @@ function render(){
     {key:'thumb',label:'Podgląd',html:r=>r.thumb}];
   const portalRow=p=>{const pr=p.probe||{};return {name:p.name,port:p.port,title:pr.title||'',dot:dot(pr),
     state:pr.status?('HTTP '+pr.status):(pr.error||(p.kind==='svc'?'TCP':'brak odpowiedzi HTTP')),
-    thumb:p.thumb&&p.thumb.key?`<img class="thumb" loading="lazy" alt="podgląd ${esc(p.name)}" src="/thumb/${esc(p.thumb.key)}.png" data-url="${esc(p.thumb.url)}" onerror="thumbAsk(this)">`:'—',
+    thumb:p.thumb&&p.thumb.key?`<img class="thumb" loading="lazy" alt="podgląd ${esc(p.name)}" title="Kliknij, aby powiększyć (siatka 2 kolumn)" src="/thumb/${esc(p.thumb.key)}.png" data-url="${esc(p.thumb.url)}" onclick="openGallery('${esc(p.thumb.key)}')" onerror="thumbAsk(this)">`:'—',
     links:(p.urls||[]).map(u=>`<a href="${esc(u.url)}" target="_blank" rel="noreferrer">${esc(u.label)}</a>`).join(' ')}};
   const portalSets=[['pui','Portale (UI)','ui'],['papi','API i usługi','api'],['pctl','Sterowanie','ctl']]
     .map(([key,title,kind])=>{const rows=portals.filter(p=>p.kind===kind).map(portalRow);
@@ -1548,6 +1572,48 @@ function dsRender(key,title,rows,cols,opts){opts=opts||{};const st=DS[key]||{};i
   else{body=`<table class="dt"><thead><tr>${cols.map(c=>`<th>${esc(c.label)}</th>`).join('')}${opts.actions?'<th>Akcje</th>':''}</tr></thead><tbody>${rows.map(r=>`<tr${opts.rowAttr?' '+opts.rowAttr(r):''}>${cols.map(c=>`<td>${c.html?c.html(r):esc(String(r[c.key]??'—'))}</td>`).join('')}${opts.actions?`<td>${opts.actions(r)}</td>`:''}</tr>`).join('')||`<tr><td colspan="${cols.length+1}" class="empty">brak rekordów</td></tr>`}</tbody></table>`}
   return `<section class="ds" id="ds-${key}"><div class="ds-head"><b>${esc(title)}</b><span class="badge" title="rekordy">${rows.length}</span>${status}${frozen?'<span class="badge warn" title="sekcja zamrożona — dane nie odświeżają się">zamrożona</span>':''}<span class="ds-actions">${switcher}<button class="fz${frozen?' on':''}" title="${frozen?'Wznów odświeżanie tej sekcji':'Zamróź tę sekcję (bez odświeżania)'}" onclick="dsFreeze('${key}')">${frozen?'▶':'❚❚'}</button><button class="x" title="Zamknij tę sekcję" onclick="dsClose('${key}')">✕</button></span></div><div class="ds-body">${body}</div></section>`;}
 const THUMB_ASKED={};
+let THUMBS={};
+let LBKEY='';
+function fmtAge(s){if(s==null)return '';const m=Math.round(s/60);if(s<90)return 'teraz';if(m<60)return m+' min temu';const h=Math.round(m/60);return h+' godz temu'}
+function lbRank(p){const t=THUMBS[p.thumb.url]||{};const st=t.state||'missing';return st==='fresh'?0:(st==='stale'?1:2)}
+function galleryItems(){const items=((state&&state.portals)||[]).filter(p=>p.thumb&&p.thumb.key);
+  items.sort((a,b)=>lbRank(a)-lbRank(b)||String(a.name).localeCompare(String(b.name),'pl'));
+  if(LBKEY){const i=items.findIndex(p=>p.thumb.key===LBKEY);if(i>0)items.unshift(items.splice(i,1)[0])}
+  return items}
+function lbThumbSrc(key,url){const t=THUMBS[url]||{};const v=t.ageSeconds!=null?Math.floor(t.ageSeconds):0;return `/thumb/${key}.png?v=${v}`}
+function lbLine(p){const pr=p.probe||{};
+  const bits=[`<span class="dot ${dot(pr)}" title="${esc(pr.status?('HTTP '+pr.status):(pr.error||'brak odpowiedzi'))}"></span>`,
+    `<b>${esc(p.name)}</b>`,
+    `▪ :${esc(p.port)}`,
+    (p.container?`■ ${esc(p.container)}`:(p.process?`■ ${esc(p.process)}`:'')),
+    (p.kind?`▪ ${esc(p.kind)}`:''),
+    (pr.title?`▸ ${esc(pr.title)}`:''),
+    (()=>{const t=THUMBS[p.thumb.url]||{};return t.ageSeconds!=null?`▪ ${esc(fmtAge(t.ageSeconds))}`:''})()];
+  return bits.filter(Boolean).join(' ');}
+function drawGallery(){const grid=document.getElementById('lb-grid');if(!grid)return;
+  const items=galleryItems();
+  const title=document.getElementById('lb-title'),cnt=document.getElementById('lb-count');
+  if(cnt)cnt.textContent=String(items.length);
+  if(title)title.textContent=LBKEY?'Miniatura portalu':'Miniatury portali — siatka 2 kolumn';
+  grid.innerHTML=items.map(p=>`<div class="lb-card${p.thumb.key===LBKEY?' on':''}${(DS.lb&&DS.lb.wide===p.thumb.key)?' wide':''}" data-key="${esc(p.thumb.key)}">
+      <img alt="podgląd ${esc(p.name)}" src="${lbThumbSrc(esc(p.thumb.key),p.thumb.url)}" data-url="${esc(p.thumb.url)}" onclick="lbZoom('${esc(p.thumb.key)}')" onerror="lbFail(this)">
+      <div class="lb-line">${lbLine(p)} <a href="${esc(p.thumb.url)}" target="_blank" rel="noreferrer" title="otwórz stronę">▸ otwórz</a> <a href="#" onclick="lbAsk('${esc(p.thumb.url)}');return false" title="odśwież tę miniaturę">↻</a></div>
+    </div>`).join('')||'<div class="empty">brak miniatur — uruchom podgląd w tabeli portali</div>';
+  const target=grid.querySelector('.lb-card.on');if(target&&!LBKEY)target.scrollIntoView({block:'center'});}
+function lbFail(img){img.removeAttribute('onerror');const url=img.getAttribute('data-url')||'';
+  img.outerHTML=`<div class="empty" style="padding:18px 10px">brak miniatury dla ${esc(url)}<br><button class="thumb-ask" onclick="lbAsk('${esc(url)}')">▣ pobierz podgląd</button></div>`;}
+function lbAsk(url){THUMB_ASKED[url]=0;thumbCapture(url);setTimeout(()=>{thumbRefresh().then(()=>drawGallery())},7000)}
+function lbZoom(key){DS.lb=Object.assign(DS.lb||{},{wide:DS.lb&&DS.lb.wide===key?null:key});dsSave();drawGallery();
+  const card=document.querySelector(`.lb-card[data-key="${key}"]`);if(card)card.scrollIntoView({block:'center'})}
+function openGallery(key){if(!state){load().then(()=>openGallery(key));return}LBKEY=key||'';drawGallery();const lb=document.getElementById('lb');
+  lb.classList.add('on');lb.setAttribute('aria-hidden','false');document.body.style.overflow='hidden';
+  const card=key?document.querySelector(`.lb-card[data-key="${key}"]`):null;if(card)card.scrollIntoView({block:'center'})}
+function closeGallery(){const lb=document.getElementById('lb');lb.classList.remove('on');lb.setAttribute('aria-hidden','true');
+  document.body.style.overflow='';LBKEY=''}
+function refreshGallery(){fetch('/api/thumbs?capture=1').then(r=>r.json()).then(()=>{
+  setTimeout(()=>{thumbRefresh().then(()=>drawGallery())},8000)}).catch(()=>{})}
+document.addEventListener('keydown',e=>{const lb=document.getElementById('lb');
+  if(lb&&lb.classList.contains('on')&&e.key==='Escape'){closeGallery()}});
 function thumbAsk(img){const url=img.getAttribute('data-url')||'';img.removeAttribute('onerror');
   img.outerHTML=`<button class="thumb-ask" data-url="${esc(url)}" onclick="thumbAsk(this)">▣ podgląd</button>`;
   thumbCapture(url);}
@@ -1556,6 +1622,7 @@ async function thumbCapture(url){if(!url)return;const now=Date.now();
   try{await fetch('/api/thumbs/capture',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url})})}catch(e){}}
 async function thumbRefresh(){let n=0;
   try{const r=await fetch('/api/thumbs',{cache:'no-store'});const j=await r.json();
+    THUMBS={};(j.items||[]).forEach(i=>{THUMBS[i.url]=i});
     const fresh=new Map((j.items||[]).filter(i=>i.state==='fresh').map(i=>[i.url,String(Math.floor(i.ageSeconds||0))]));
     document.querySelectorAll('img.thumb').forEach(img=>{const u=img.getAttribute('data-url');if(!fresh.has(u))return;
       const v=fresh.get(u);if(img.getAttribute('data-v')===v)return;img.setAttribute('data-v',v);

@@ -336,3 +336,22 @@ def test_page_signals_alerts_with_voice_and_email_controls():
                    "alert-email"):
         assert marker in html, marker
     assert "ph.voice" in html  # the sound preference survives a reload
+
+
+def test_thumbnail_gallery_is_a_two_column_grid_with_one_line_meta():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    # opening a thumbnail shows a grid gallery, two columns on wide screens
+    assert 'id="lb"' in html and 'id="lb-grid"' in html
+    assert ".lb-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))" in html
+    assert "function openGallery(" in html and "function closeGallery(" in html
+    assert "openGallery('${esc(p.thumb.key)}')" in html  # clicking a thumbnail opens it
+    assert 'id="gallery"' in html  # and there is a header entry point
+    # one single line of information per thumbnail, with icon glyphs
+    assert "function lbLine(" in html and 'class="lb-line"' in html
+    assert "white-space:nowrap" in html
+    for icon in ("▪ :", "■ ", "▸ ", "↻"):
+        assert icon in html, icon
+    # clicking a tile enlarges it to the full width of the grid
+    assert "function lbZoom(" in html and ".lb-card.wide{grid-column:1/-1}" in html
