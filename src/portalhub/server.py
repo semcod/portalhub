@@ -271,7 +271,7 @@ def openapi_document(host: str = "127.0.0.1", port: int = PORT) -> dict:
     base = f"http://{host}:{port}"
     return {
         "openapi": "3.0.3",
-        "info": {"title": "PortalHub", "version": "0.2.8"},
+        "info": {"title": "PortalHub", "version": "0.3.0"},
         "servers": [{"url": base}],
         "paths": {
             "/api/resources": {
@@ -312,6 +312,61 @@ def openapi_document(host: str = "127.0.0.1", port: int = PORT) -> dict:
                     "operationId": "portalhub_system_state",
                     "summary": "Host, portals, VMs and PSI",
                     "responses": {"200": {"description": "state"}},
+                }
+            },
+            "/api/services": {
+                "get": {
+                    "operationId": "portalhub_services_list",
+                    "summary": "Service catalog: one classified row per port",
+                    "responses": {"200": {"description": "wellmanifest.portalhub/catalog/v1"}},
+                }
+            },
+            "/api/services/action": {
+                "post": {
+                    "operationId": "portalhub_services_action",
+                    "summary": "Open, restart, stop, start, docker-* or locate one port",
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {
+                            "type": "object", "required": ["port", "action"],
+                            "properties": {"port": {"type": "integer"},
+                                           "action": {"type": "string",
+                                                      "enum": ["open", "restart", "stop", "start",
+                                                               "docker-restart", "docker-stop",
+                                                               "docker-start", "locate"]},
+                                           "confirm": {"type": "boolean"}}}}},
+                    },
+                    "responses": {"200": {"description": "done"},
+                                  "400": {"description": "action not offered or confirm missing"},
+                                  "403": {"description": "control denied"}},
+                }
+            },
+            "/api/alerts": {
+                "get": {
+                    "operationId": "portalhub_alerts_status",
+                    "summary": "Resource triggers, channels (voice/desktop/e-mail) and history",
+                    "responses": {"200": {"description": "wellmanifest.portalhub/alerts/v1"}},
+                }
+            },
+            "/api/alerts/check": {
+                "post": {
+                    "operationId": "portalhub_alerts_check",
+                    "summary": "Evaluate thresholds and notify (dryRun skips delivery)",
+                    "responses": {"200": {"description": "alerts"}, "403": {"description": "control denied"}},
+                }
+            },
+            "/api/thumbs": {
+                "get": {
+                    "operationId": "portalhub_thumbs_status",
+                    "summary": "Thumbnail cache state (10 min TTL) for local URLs",
+                    "responses": {"200": {"description": "wellmanifest.portalhub/thumbs/v1"}},
+                }
+            },
+            "/api/metrics/history": {
+                "get": {
+                    "operationId": "portalhub_metrics_history",
+                    "summary": "CPU/RAM/swap/GPU samples, 10 s cadence, 3 min window",
+                    "responses": {"200": {"description": "wellmanifest.portalhub/metrics-history/v1"}},
                 }
             },
             "/healthz": {
@@ -1509,14 +1564,24 @@ function render(){
   const svcAll=(state.services&&state.services.rows)||[];
   const svcCats=(state.services&&state.services.categories)||[];
   const svcSel=(DS.svc&&DS.svc.cat)||'';
-  const svcRows=svcAll.filter(r=>(!svcSel||r.category===svcSel)&&hit(r.name,r.family,r.port,r.process||'',r.container||'',r.categoryLabel,r.unit||''));
+  const svcGroup=(DS.svc&&DS.svc.group)||'category';
+  const svcCatOrder={};svcCats.forEach((c,i)=>svcCatOrder[c.id]=i);
+  const STATUS_RANK={bad:0,warn:1,idle:2,ok:3};
+  const svcRank=r=>svcGroup==='family'?(r.family||'?')
+    :(svcGroup==='status'?String(STATUS_RANK[dot(r.probe||{})]??9):String(svcCatOrder[r.category]??9));
+  const svcRows=svcAll.filter(r=>(!svcSel||r.category===svcSel)&&hit(r.name,r.family,r.port,r.process||'',r.container||'',r.categoryLabel,r.unit||''))
+    .slice().sort((a,b)=>String(svcRank(a)).localeCompare(String(svcRank(b)),'pl')||a.port-b.port);
   const svcWeb=svcRows.filter(svcIsWeb);
   const svcBad=svcWeb.filter(r=>dot(r.probe||{})==='bad').length;
   const svcWarn=svcWeb.filter(r=>dot(r.probe||{})==='warn').length;
   const svcChips=[{id:'',label:'Wszystkie',count:svcAll.length}].concat(svcCats)
     .map(c=>`<button class="mtab${svcSel===c.id?' on':''}" onclick="dsCat('svc','${esc(c.id)}')">${esc(c.label)} ${c.count}</button>`).join('');
   const svcHtml=(q&&!svcRows.length)?'':dsRender('svc','Katalog usług — jedna tabela, bez duplikatów',svcRows,svcCols,
-    {toolbar:`<div class="links" style="margin:0 0 8px">${svcChips}</div>`,
+    {toolbar:`<div class="links" style="margin:0 0 8px">${svcChips}`+
+      `<span class="meta" style="margin-left:10px">grupuj:</span>`+
+      `<select onchange="dsGroup('svc',this.value)">`+
+      [['category','kategoria'],['family','rodzina produktu'],['status','status']]
+        .map(([v,l])=>`<option value="${v}"${svcGroup===v?' selected':''}>${l}</option>`).join('')+`</select></div>`,
      status:{cls:(svcBad+svcWarn)?'warn':'ok',
        text:`${svcRows.length} usług · ${svcWeb.length} web · ${svcBad+svcWarn?`${svcBad+svcWarn} problemów (${svcWarn} 4xx/5xx, ${svcBad} brak odpowiedzi)`:'każda usługa web odpowiada'}`}});
 
@@ -1655,6 +1720,7 @@ function dsMode(key,m){DS[key]=Object.assign(DS[key]||{},{mode:m});dsSave();rend
 function dsClose(key){DS[key]=Object.assign(DS[key]||{},{closed:true});dsSave();render();if(key==='res')loadResources()}
 function dsRestore(){Object.keys(DS).forEach(k=>{if(DS[k]&&DS[k].closed)DS[k].closed=false});dsSave();render();loadResources()}
 function dsCat(key,cat){DS[key]=Object.assign(DS[key]||{},{cat:cat});dsSave();LAST[key]=null;render()}
+function dsGroup(key,group){DS[key]=Object.assign(DS[key]||{},{group:group});dsSave();LAST[key]=null;render()}
 async function svcAction(port,action){const names={restart:'restart',stop:'zatrzymać',start:'uruchomić','docker-restart':'zrestartować kontener','docker-stop':'zatrzymać kontener',locate:'pokazać grupę zasobów'};
   if(action!=='open'){const verb=names[action]||action;
     if(!confirm('Czy '+verb+' usługę na porcie '+port+'?'))return}

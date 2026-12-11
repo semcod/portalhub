@@ -231,6 +231,9 @@ port** (`wellmanifest.portalhub/catalog/v1`), z kategorią i rodzinnym produktem
 
 - **Chipsy kategorii** (`Wszystkie · GUI · TUI · API · Sterowanie · Usługi · Surowe`)
   filtrują jedną tabelę — nie tworzą kopii wierszy,
+- **`grupuj:` kategoria | rodzina produktu | status** — ta sama tabela, inna
+  kolejność: „rodzina produktu” stawia obok siebie `nlp2dsl`, `connect`,
+  `subactor`; „status” sortuje od awarii do zdrowych (bad → warn → idle → ok),
 - kolumna **Akcje** to realne możliwości wiersza: `↻ restart`, `■ stop`,
   `▷ start` (jednostka systemd z `/proc/<pid>/cgroup`), `↻/■ docker`
   (kontener), `⛶ grupa` (proces w scope terminala → skok do „Zwalniania zasobów”),
@@ -240,7 +243,8 @@ port** (`wellmanifest.portalhub/catalog/v1`), z kategorią i rodzinnym produktem
   — porty TCP bez HTTP (VNC, TUI, ssh) **nie** są liczone jako „brak odpowiedzi”,
 - adresy w kolumnie „Otwórz” są zwinięte do `localhost +N` (jeden wpis zamiast pięciu).
 
-API: `GET /api/services`, `POST /api/services/action {port,action,confirm}`.
+API: `GET /api/services`, `POST /api/services/action {port,action,confirm}` —
+oba opisane w `GET /api/openapi` (OpenAPI 3.0.3, 10 ścieżek, unikalne `operationId`).
 CLI: `portalhub services [--cat gui|tui|api|ctl|service|raw] [--json]`.
 
 ### Sekcje danych: Tabela / Panele / JSON + zamykanie

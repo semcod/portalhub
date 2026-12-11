@@ -133,3 +133,21 @@ def test_rows_carry_the_evidence_the_ui_needs():
                   "cgroup", "urls", "url", "probe", "actions", "web", "thumb"):
         assert field in row, field
     assert built["schema"] == "wellmanifest.portalhub/catalog/v1"
+
+
+def test_openapi_documents_the_current_surface():
+    doc = server.openapi_document()
+    assert doc["openapi"].startswith("3.")
+    paths = doc["paths"]
+    for path in ("/api/state", "/api/services", "/api/services/action", "/api/alerts",
+                 "/api/alerts/check", "/api/thumbs", "/api/metrics/history",
+                 "/api/resources", "/api/resources/release", "/healthz"):
+        assert path in paths, path
+    action = paths["/api/services/action"]["post"]
+    assert action["operationId"] == "portalhub_services_action"
+    enums = action["requestBody"]["content"]["application/json"]["schema"]["properties"]["action"]["enum"]
+    assert set(enums) == {"open", "restart", "stop", "start", "docker-restart",
+                          "docker-stop", "docker-start", "locate"}
+    # every documented operation id is unique, so a consumer can bind it once
+    ids = [list(item.values())[0]["operationId"] for item in paths.values()]
+    assert len(ids) == len(set(ids))

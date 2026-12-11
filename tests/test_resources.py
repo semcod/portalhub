@@ -356,3 +356,14 @@ def test_thumbnail_gallery_is_a_two_column_grid_with_one_line_meta():
         assert icon in html, icon
     # clicking a tile enlarges it to the full width of the grid
     assert "function lbZoom(" in html and ".lb-card.wide{grid-column:1/-1}" in html
+
+
+def test_catalog_rows_can_be_grouped_by_category_family_or_status():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    assert "function dsGroup(key,group)" in html
+    assert "onchange=\"dsGroup('svc',this.value)\"" in html
+    for option in ("['category','kategoria']", "['family','rodzina produktu']", "['status','status']"):
+        assert option in html, option
+    assert "DS.svc&&DS.svc.group" in html
