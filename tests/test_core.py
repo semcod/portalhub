@@ -96,3 +96,14 @@ def test_cron_action_rejects_bad_scope_and_line(monkeypatch):
     from portalhub import bootcron
     assert bootcron.cron_action("root", "add", line="* * * * * x")["ok"] is False
     assert bootcron.cron_action("user", "add", line="* * * * *")["ok"] is False
+
+
+def test_portalmenu_asset_is_packaged():
+    from pathlib import Path
+    asset = Path(__file__).parents[1] / "src/portalhub/static/portalmenu.js"
+    assert asset.is_file() and "portal-menu" in asset.read_text(encoding="utf-8")
+
+
+def test_integrations_page_mentions_hub_asset():
+    from portalhub.integrations_page import INTEGRATIONS_HTML
+    assert "/portalmenu.js" in INTEGRATIONS_HTML and "data-portalmenu-hub" in INTEGRATIONS_HTML

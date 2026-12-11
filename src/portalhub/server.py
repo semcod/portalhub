@@ -26,6 +26,7 @@ from pathlib import Path
 
 from . import bootcron, willmux
 from .boot_page import BOOT_HTML
+from .integrations_page import INTEGRATIONS_HTML
 
 PORT = int(os.environ.get("PORTALHUB_PORT", os.environ.get("PORTAL_HUB_PORT", "18880")))
 BIND = os.environ.get("PORTALHUB_BIND", os.environ.get("PORTAL_HUB_BIND", "0.0.0.0"))
@@ -639,6 +640,16 @@ class Handler(BaseHTTPRequestHandler):
         self._send(204, "text/plain", "", cors=True)
 
     def do_GET(self):  # noqa: N802 - http.server API
+        if self.path.startswith("/portalmenu.js"):
+            asset = Path(__file__).with_name("static") / "portalmenu.js"
+            if asset.is_file():
+                self._send(200, "application/javascript; charset=utf-8", asset.read_text(encoding="utf-8"))
+            else:
+                self._send(404, "text/plain", "portalmenu.js missing")
+            return
+        if self.path.startswith("/integrations"):
+            self._send(200, "text/html; charset=utf-8", INTEGRATIONS_HTML)
+            return
         if self.path.startswith("/api/boot"):
             self._send(200, "application/json", json.dumps(bootcron.snapshot(), ensure_ascii=False))
             return
@@ -788,7 +799,7 @@ summary{cursor:pointer;color:var(--dim)}pre{white-space:pre-wrap;font-size:12px;
 </style></head><body>
 <header><div class="hrow">
   <div><h1>Portal Hub</h1><div class="sub" id="hostline">wykrywanie portali…</div></div>
-  <div class="hrow"><a class="navbtn" href="/boot">Start &amp; Cron</a><input id="q" placeholder="Filtruj: nazwa, port, tytuł…">
+  <div class="hrow"><a class="navbtn" href="/integrations">Integracje</a><a class="navbtn" href="/boot">Start &amp; Cron</a><input id="q" placeholder="Filtruj: nazwa, port, tytuł…">
   <button id="refresh">Odśwież</button><span class="stamp" id="stamp"></span></div>
 </div></header>
 <main id="app"><div class="empty">Ładowanie…</div></main>
