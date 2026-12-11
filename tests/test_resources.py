@@ -347,7 +347,7 @@ def test_thumbnail_gallery_is_a_two_column_grid_with_one_line_meta():
     assert 'id="lb"' in html and 'id="lb-grid"' in html
     assert ".lb-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))" in html
     assert "function openGallery(" in html and "function closeGallery(" in html
-    assert "openGallery('${esc(r.thumb.key)}')" in html  # clicking a thumbnail opens it
+    assert 'onclick="openGallery(${r.port})"' in html  # clicking a thumbnail opens it by port
     assert 'id="gallery"' in html  # and there is a header entry point
     # one single line of information per thumbnail, with icon glyphs
     assert "function lbLine(" in html and 'class="lb-line"' in html
@@ -375,6 +375,22 @@ def test_gallery_cards_carry_a_name_and_action_bar_with_svg_icons():
     assert "nie można zaznaczyć — brak jednostki systemd i kontenera" in html
     assert "function lbToggle(port)" in html and 'id="lb-sel"' in html
     assert "function lbStopSelected()" in html
+
+
+def test_grid_view_and_focused_card_live_in_the_url():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    assert "const GRID={open:false,focus:null}" in html
+    assert "put('view',GRID.open?'grid':'');put('grid',GRID.focus?String(GRID.focus):'')" in html
+    assert "if(view==='grid'||TRACE.act==='gallery'){GRID.open=true}" in html
+    assert "if(grid)GRID.focus=grid" in html
+    # a pasted grid link reopens the grid after the first state load
+    assert "load().then(()=>{if(GRID.open)openGallery('')})" in html
+    # the header says which grid you are in, and every card names itself on hover
+    assert "const gridLabel=()=>" in html
+    assert "title.textContent=(q?`„${q}” · `:'')+gridLabel()" in html
+    assert 'class="lb-port"' in html and ".lb-card:hover .lb-port{opacity:1}" in html
 
 
 def test_every_action_leaves_a_debug_trace_in_the_url():
@@ -499,3 +515,26 @@ def test_page_knows_what_the_browser_may_do():
     assert "jednostka systemowa: uruchom z hosta 127.0.0.1:18880 lub ustaw PORTALHUB_TOKEN" in html
     assert "PORTALHUB-CONTROL-001" in html  # the denial explains itself
     assert "X-Portalhub-Token" in html
+
+
+def test_grid_lists_every_service_not_only_the_ones_with_a_preview():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    # a stopped container has no thumbnail: it must still get a card, or the grid cannot show it
+    assert "function lbRank(p){if(!p.thumb||!p.thumb.key)return 3;" in html
+    assert "const items=rows.filter(r=>!q||hit(r.name" in html
+    assert "kontener zatrzymany" in html
+    assert "usługa bez podglądu WWW" in html
+    # the grid follows the same category filter as the catalog, so the URL fully describes it
+    assert "(cat==='problems'?['warn','bad'].includes(dot(r.probe||{})):r.category===cat)" in html
+
+
+def test_a_grid_link_names_a_card_the_grid_cannot_show():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    # the grid must say why a pasted card is absent instead of rendering nothing
+    assert "GRID.missing=focusNow&&!items.some(p=>String(p.port)===focusNow)?focusNow:null" in html
+    assert "karta #${esc(GRID.missing)} nie występuje w tej siatce" in html
+    assert "pokaż wszystkie usługi" in html

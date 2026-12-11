@@ -1513,6 +1513,11 @@ svg.ic.big{width:34px;height:34px;margin:0 0 6px}
 .lb-card.wide{grid-column:1/-1}
 .lb-card img{display:block;width:100%;height:auto;max-height:46vh;object-fit:cover;object-position:top left;background:#0f1620;cursor:zoom-out}
 .lb-card.wide img{max-height:72vh;cursor:zoom-in}
+.lb-port{position:absolute;top:6px;right:8px;font-size:10px;color:var(--dim);background:#0b0f14cc;border:1px solid var(--line);border-radius:5px;padding:1px 5px;opacity:0;transition:opacity .12s}
+.lb-card{position:relative}
+.lb-card:hover .lb-port{opacity:1}
+.lb-card:hover{border-color:var(--acc)}
+.lb-card.on .lb-port{opacity:1;color:var(--acc);border-color:var(--acc)}
 .lb-missing{padding:26px 12px;text-align:center;color:var(--dim);font-size:12px;background:#0f1620;min-height:150px;display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:center}
 .lb-line{display:flex;gap:8px;align-items:center;padding:7px 10px;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lb-line .dot{margin-top:0}
@@ -1685,7 +1690,7 @@ function render(){
     {key:'actions',label:'Akcje',html:r=>svcAcciones(r)},
     {key:'links',label:'Otwórz',html:r=>{const us=r.urls||[];if(!us.length)return '—';const rest=us.slice(1);
       return `<a href="${esc(us[0].url)}" target="_blank" rel="noreferrer">${esc(us[0].label)}</a>`+(rest.length?` <details><summary class="meta">+${rest.length}</summary>${rest.map(u=>`<a href="${esc(u.url)}" target="_blank" rel="noreferrer">${esc(u.label)}</a>`).join('')}</details>`:'')}},
-    {key:'thumb',label:'Podgląd',html:r=>!r.thumb||!r.thumb.key?'—':(thumbKnown(r)?`<img class="thumb" loading="lazy" alt="podgląd ${esc(r.name)}" title="Kliknij, aby powiększyć (siatka 2 kolumn)" src="/thumb/${esc(r.thumb.key)}.png" data-url="${esc(r.thumb.url)}" onclick="openGallery('${esc(r.thumb.key)}')" onerror="thumbAsk(this)">`:`<button class="thumb-ask" data-url="${esc(r.thumb.url)}" onclick="thumbAsk(this)" title="Pobierz podgląd (cache 10 min)">▣ podgląd</button>`)}];
+    {key:'thumb',label:'Podgląd',html:r=>!r.thumb||!r.thumb.key?'—':(thumbKnown(r)?`<img class="thumb" loading="lazy" alt="podgląd ${esc(r.name)}" title="Kliknij, aby powiększyć (siatka 2 kolumn)" src="/thumb/${esc(r.thumb.key)}.png" data-url="${esc(r.thumb.url)}" onclick="openGallery(${r.port})" onerror="thumbAsk(this)">`:`<button class="thumb-ask" data-url="${esc(r.thumb.url)}" onclick="thumbAsk(this)" title="Pobierz podgląd (cache 10 min)">▣ podgląd</button>`)}];
   const svcAll=(state.services&&state.services.rows)||[];
   const svcCats=(state.services&&state.services.categories)||[];
   const svcSel=(DS.svc&&DS.svc.cat)||'';
@@ -1858,8 +1863,15 @@ function dsRestore(){trace('restore','wszystkie');Object.keys(DS).forEach(k=>{if
 function syncUrl(){try{const u=new URL(location.href);const put=(k,v)=>{if(v)u.searchParams.set(k,v);else u.searchParams.delete(k)};
   put('q',q);put('cat',(DS.svc&&DS.svc.cat)||'');put('group',(DS.svc&&DS.svc.group)||'');
   put('act',TRACE.act);put('arg',TRACE.arg);
+  put('view',GRID.open?'grid':'');put('grid',GRID.focus?String(GRID.focus):'');
   history.replaceState(null,'',u)}catch(e){}}
 const TRACE={act:'',arg:'',at:'',n:0};
+const GRID={open:false,focus:null};
+const gridLabel=()=>{const cat=(DS.svc&&DS.svc.cat)||'';
+  const cats=(state&&state.services&&state.services.categories)||[];
+  const hit=cats.find(c=>c.id===cat);
+  const name=cat?(cat==='problems'?'tylko problemy':(hit?hit.label:cat)):'wszystkie usługi';
+  return 'siatka: '+name+' · 2 kolumny'}
 window.__phTrace=()=>Object.assign({},TRACE);
 function trace(act,arg){TRACE.act=String(act||'');TRACE.arg=arg==null?'':String(arg);
   TRACE.at=new Date().toLocaleTimeString('pl-PL');TRACE.n++;syncUrl();paintTrace()}
@@ -1870,7 +1882,11 @@ function readUrl(){try{const prm=new URLSearchParams(location.search);
   const cat=prm.get('cat')||'',group=prm.get('group')||'';
   if(cat||group)DS.svc=Object.assign(DS.svc||{},{cat:cat,group:group||'category'});
   if(q){const el=document.getElementById('q');if(el)el.value=q}
-  TRACE.act=prm.get('act')||'';TRACE.arg=prm.get('arg')||'';paintTrace()}catch(e){}}
+  TRACE.act=prm.get('act')||'';TRACE.arg=prm.get('arg')||'';
+  const view=prm.get('view')||'',grid=prm.get('grid')||'';
+  if(view==='grid'||TRACE.act==='gallery'){GRID.open=true}
+  if(grid)GRID.focus=grid;
+  paintTrace()}catch(e){}}
 readUrl();
 function dsCat(key,cat){trace('filter',key+':'+(cat||'all'));DS[key]=Object.assign(DS[key]||{},{cat:cat});dsSave();LAST[key]=null;syncUrl();render()}
 function dsGroup(key,group){trace('group',group);DS[key]=Object.assign(DS[key]||{},{group:group});dsSave();LAST[key]=null;syncUrl();render()}
@@ -1913,10 +1929,13 @@ function fmtAge(s){if(s==null)return '';const m=Math.round(s/60);if(s<90)return 
 const icon=(name,cls)=>`<svg class="ic ${cls||''}" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const SVC_ICON={open:'open',restart:'restart',stop:'stop',start:'start','docker-restart':'docker','docker-stop':'docker','docker-start':'start',locate:'locate'};
 const SVC_LABEL={open:'otwórz stronę',restart:'restart jednostki',stop:'zatrzymaj jednostkę',start:'uruchom jednostkę','docker-restart':'restart kontenera','docker-stop':'zatrzymaj kontener','docker-start':'uruchom kontener',locate:'pokaż grupę zasobów'};
-function lbRank(p){const t=THUMBS[(p.thumb||{}).url]||{};const st=t.state||'missing';return st==='fresh'?0:(st==='stale'?1:2)}
-function galleryItems(){const items=((state&&state.services&&state.services.rows)||[]).filter(p=>p.thumb&&p.thumb.key);
-  items.sort((a,b)=>lbRank(a)-lbRank(b)||String(a.name).localeCompare(String(b.name),'pl'));
-  if(LBKEY){const i=items.findIndex(p=>p.thumb.key===LBKEY);if(i>0)items.unshift(items.splice(i,1)[0])}
+function lbRank(p){if(!p.thumb||!p.thumb.key)return 3;const t=THUMBS[p.thumb.url]||{};const st=t.state||'missing';return st==='fresh'?0:(st==='stale'?1:2)}
+function galleryItems(){const cat=(DS.svc&&DS.svc.cat)||'';
+  const rows=((state&&state.services&&state.services.rows)||[]).filter(r=>!cat||(cat==='problems'?['warn','bad'].includes(dot(r.probe||{})):r.category===cat));
+  const items=rows.filter(r=>!q||hit(r.name,r.family,r.port,r.process||'',r.container||'',r.categoryLabel));
+  items.sort((a,b)=>lbRank(a)-lbRank(b)||a.port-b.port);
+  const focus=GRID.focus!=null?String(GRID.focus):'';
+  if(focus){const i=items.findIndex(p=>String(p.port)===focus);if(i>0)items.unshift(items.splice(i,1)[0])}
   return items}
 function lbThumbSrc(key,url){const t=THUMBS[url]||{};const v=t.ageSeconds!=null?Math.floor(t.ageSeconds):0;return `/thumb/${key}.png?v=${v}`}
 function lbSelectable(p){return (p.actions||[]).some(a=>a==='stop'||a==='docker-stop')}
@@ -1930,7 +1949,7 @@ function lbLine(p){const pr=p.probe||{};
     `<span class="meta">${esc(p.categoryLabel||'')}</span>`,
     (p.unit?`<span class="meta">${esc(p.unit)}</span>`:''),
     (pr.title?`<span class="meta">${esc(pr.title)}</span>`:''),
-    (()=>{const t=THUMBS[p.thumb.url]||{};return t.ageSeconds!=null?`<span class="meta">${esc(fmtAge(t.ageSeconds))}</span>`:''})()];
+    (()=>{const t=THUMBS[(p.thumb||{}).url]||{};return t.ageSeconds!=null?`<span class="meta">${esc(fmtAge(t.ageSeconds))}</span>`:''})()];
   return bits.filter(Boolean).join(' ');}
 function lbBar(p){const acts=(p.actions||[]).filter(a=>a!=='open');
   const can=lbSelectable(p);const sel=lbSelected(p.port);
@@ -1946,18 +1965,25 @@ function drawGallery(){const grid=document.getElementById('lb-grid');if(!grid)re
   const items=galleryItems();
   const title=document.getElementById('lb-title'),cnt=document.getElementById('lb-count');
   if(cnt)cnt.textContent=String(items.length);
-  if(title)title.textContent=LBKEY?'Usługa i jej miniatura':'Usługi z miniaturami — siatka 2 kolumn';
-  grid.innerHTML=items.map(p=>`<div class="lb-card${p.thumb.key===LBKEY?' on':''}${lbSelected(p.port)?' picked':''}${(DS.lb&&DS.lb.wide===p.thumb.key)?' wide':''}" data-key="${esc(p.thumb.key)}" data-port="${p.port}">
+  if(title)title.textContent=(q?`„${q}” · `:'')+gridLabel();
+  const focus=GRID.focus!=null?String(GRID.focus):'';
+  grid.innerHTML=items.map(p=>`<div class="lb-card${String(p.port)===focus?' on':''}${lbSelected(p.port)?' picked':''}${(DS.lb&&DS.lb.wide===String(p.port))?' wide':''}" data-key="${esc((p.thumb||{}).key||'')}" data-port="${p.port}" title="${esc(gridLabel())} · karta #${p.port} ${esc(p.name)} — klik w miniaturę powiększa">
       ${lbBar(p)}
-      ${thumbKnown(p)?`<img alt="podgląd ${esc(p.name)}" src="${lbThumbSrc(esc(p.thumb.key),p.thumb.url)}" data-url="${esc(p.thumb.url)}" onclick="lbZoom('${esc(p.thumb.key)}')" onerror="lbFail(this)">`
-        :`<div class="lb-missing">${icon('image','big')}<div>brak miniatury</div><div class="meta">${esc(p.thumb.url)}</div><button class="thumb-ask" onclick="lbAsk('${esc(p.thumb.url)}')">pobierz podgląd</button></div>`}
+      <span class="lb-port">#${p.port}</span>
+      ${(p.thumb&&thumbKnown(p))?`<img alt="podgląd ${esc(p.name)}" src="${lbThumbSrc(esc(p.thumb.key),p.thumb.url)}" data-url="${esc(p.thumb.url)}" onclick="lbZoom('${esc(p.thumb.key)}')" onerror="lbFail(this)">`
+        :(p.thumb&&p.thumb.key
+          ?`<div class="lb-missing">${icon('image','big')}<div>brak miniatury</div><div class="meta">${esc(p.thumb.url)}</div><button class="thumb-ask" onclick="lbAsk('${esc(p.thumb.url)}')">pobierz podgląd</button></div>`
+          :`<div class="lb-missing">${icon('image','big')}<div>${p.stopped?'kontener zatrzymany':'usługa bez podglądu WWW'}</div><div class="meta">${esc(p.process||'')}</div></div>`)}
       <div class="lb-line">${lbLine(p)}</div>
     </div>`).join('')||'<div class="empty">brak miniatur — uruchom podgląd w katalogu usług</div>';
+  const focusNow=GRID.focus!=null?String(GRID.focus):'';
+  GRID.missing=focusNow&&!items.some(p=>String(p.port)===focusNow)?focusNow:null;
   paintSelBar();
-  const target=grid.querySelector('.lb-card.on');if(target&&!LBKEY)target.scrollIntoView({block:'center'});}
+  const target=grid.querySelector('.lb-card.on');if(target&&focusNow)target.scrollIntoView({block:'center'});}
 function paintSelBar(){const bar=document.getElementById('lb-sel');if(!bar)return;
   const sel=DS.sel||[];
-  bar.innerHTML=sel.length?`<b>zaznaczono ${sel.length}</b>
+  if(GRID.missing)bar.innerHTML=`<span class="badge warn">karta #${esc(GRID.missing)} nie występuje w tej siatce</span> <span class="meta">— może być zatrzymana bez opublikowanego portu albo odfiltrowana; <a href="#" onclick="dsCat('svc','');GRID.missing=null;drawGallery();return false">pokaż wszystkie usługi</a></span>`;
+  else bar.innerHTML=sel.length?`<b>zaznaczono ${sel.length}</b>
     <button class="lbb" onclick="lbStopSelected()">${icon('stop')}<span>zatrzymaj zaznaczone</span></button>
     <button class="lbb" onclick="lbClearSel()">${icon('close')}<span>wyczyść</span></button>`:'<span class="meta">nic nie zaznaczono — kwadrat z prawej strony karty zaznacza usługę do akcji zbiorczej</span>';}
 function lbClearSel(){DS.sel=[];dsSave();trace('select-clear','');drawGallery()}
@@ -1970,12 +1996,14 @@ async function lbStopSelected(){const sel=(DS.sel||[]).slice();if(!sel.length)re
 function lbFail(img){img.removeAttribute('onerror');const url=img.getAttribute('data-url')||'';
   img.outerHTML=`<div class="empty" style="padding:18px 10px">brak miniatury dla ${esc(url)}<br><button class="thumb-ask" onclick="lbAsk('${esc(url)}')">▣ pobierz podgląd</button></div>`;}
 function lbAsk(url){trace('thumb',url);THUMB_ASKED[url]=0;thumbCapture(url);setTimeout(()=>{thumbRefresh().then(()=>drawGallery())},7000)}
-function lbZoom(key){trace('zoom',key);DS.lb=Object.assign(DS.lb||{},{wide:DS.lb&&DS.lb.wide===key?null:key});dsSave();drawGallery();
-  const card=document.querySelector(`.lb-card[data-key="${key}"]`);if(card)card.scrollIntoView({block:'center'})}
-function openGallery(key){trace('gallery',key||'wszystkie');if(!state){load().then(()=>openGallery(key));return}LBKEY=key||'';drawGallery();const lb=document.getElementById('lb');
+function lbZoom(key){trace('zoom',key);const cell=document.querySelector(`.lb-card[data-key="${key}"]`);
+  if(cell)GRID.focus=cell.getAttribute('data-port');syncUrl();
+  DS.lb=Object.assign(DS.lb||{},{wide:DS.lb&&DS.lb.wide===key?null:key});dsSave();drawGallery();
+  if(cell)cell.scrollIntoView({block:'center'})}
+function openGallery(port){trace('gallery',port?String(port):'');if(!state){load().then(()=>openGallery(port));return}GRID.focus=port?String(port):GRID.focus;GRID.open=true;syncUrl();drawGallery();const lb=document.getElementById('lb');
   lb.classList.add('on');lb.setAttribute('aria-hidden','false');document.body.style.overflow='hidden';
-  const card=key?document.querySelector(`.lb-card[data-key="${key}"]`):null;if(card)card.scrollIntoView({block:'center'})}
-function closeGallery(){trace('gallery-close','');const lb=document.getElementById('lb');lb.classList.remove('on');lb.setAttribute('aria-hidden','true');
+  const card=GRID.focus?document.querySelector(`.lb-card[data-port="${GRID.focus}"]`):null;if(card)card.scrollIntoView({block:'center'})}
+function closeGallery(){trace('gallery-close','');GRID.open=false;GRID.focus=null;syncUrl();const lb=document.getElementById('lb');lb.classList.remove('on');lb.setAttribute('aria-hidden','true');
   document.body.style.overflow='';LBKEY=''}
 function refreshGallery(){trace('thumbs-refresh','wszystkie');fetch('/api/thumbs?capture=1').then(r=>r.json()).then(()=>{
   setTimeout(()=>{thumbRefresh().then(()=>drawGallery())},8000)}).catch(()=>{})}
@@ -2086,7 +2114,8 @@ async function releaseSelected(){trace('release','zaznaczone');const ids=[...doc
   if(!confirm('Zatrzymać '+ids.length+' grup?\n'+ids.join('\n')))return;
   try{const r=await fetch('/api/resources/release',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids,confirm:true})});const j=await r.json();
     alert((j.released||[]).map(x=>x.id+' → '+(x.ok?'ok':x.error)).join('\n')||j.error||'brak zmian');load()}catch(e){alert('błąd: '+e)}}
-load();setInterval(load,10000);setInterval(thumbRefresh,10000);setTimeout(thumbRefresh,1500);
+load().then(()=>{if(GRID.open)openGallery('')});
+setInterval(load,10000);setInterval(thumbRefresh,10000);setTimeout(thumbRefresh,1500);
 </script></body></html>
 """
 
