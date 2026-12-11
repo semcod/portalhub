@@ -55,6 +55,22 @@ curl -s http://127.0.0.1:18880/api/resources | jq '.plan, .swap'
 curl -s -X POST http://127.0.0.1:18880/api/resources/release   -H 'Content-Type: application/json'   -d '{"ids":["unit:ollama.service"],"confirm":true}'
 ```
 
+### Istotność aplikacji (nie tylko priorytet)
+
+Priorytet to deklaracja, nie dowód. Panel mierzy **aktywność**: dwa pomiary
+`CPUUsageNSec` (5–10 s odstępu) dają `cpuMs`, `elapsedS` i `active`. Klasyfikacja:
+
+| Istotność | Warunek | Znaczenie |
+| --- | --- | --- |
+| `keep` | `critical` albo CPU > 50 ms między pomiarami | praca trwa — nie ruszać |
+| `release-first` | bezczynna i priorytet `disposable`/`low` | pierwsza do zwolnienia |
+| `optional` | bezczynna, wyższy priorytet | tylko gdy brak innych |
+| `unknown` | pierwszy pomiar | odśwież za chwilę |
+
+Każda grupa dostaje `guidance` (zdanie z uzasadnieniem), a plan pomija grupy
+`keep`. Pierwszy pomiar po restarcie pokazuje `unknown` — to celowe, lepsze niż
+zmyślona aktywność.
+
 Bezpieczeństwo: klient wysyła **identyfikatory**, nigdy komendy; serwer
 przelicza plan z aktualnego stanu i odmawia dla `critical`. Wymagane
 `confirm=true`, a sterowanie działa tylko z loopback (albo z `PORTALHUB_TOKEN`).

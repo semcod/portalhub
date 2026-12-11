@@ -15,6 +15,7 @@ import fnmatch
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
@@ -47,6 +48,11 @@ DEFAULT_PRIORITIES: dict[str, str] = {
 }
 
 Runner = Callable[[Sequence[str], float], str]
+
+# Two observations are enough to tell an idle app from a working one.
+_CPU: dict[str, int] = {}
+_ACTIVITY: dict[str, tuple[float, int]] = {}
+ACTIVE_CPU_MS = float(os.environ.get("PORTALHUB_ACTIVE_CPU_MS", "50"))
 
 
 def _run(args: Sequence[str], timeout: float = 5.0) -> str:
@@ -113,7 +119,7 @@ def _swap_map(units: Sequence[str], run: Runner) -> dict[str, tuple[float, float
         return {}
     out = run(
         ["systemctl", "--user", "show", *units, "-p", "Id",
-         "-p", "MemorySwapCurrent", "-p", "MemoryCurrent"],
+         "-p", "MemorySwapCurrent", "-p", "MemoryCurrent", "-p", "CPUUsageNSec"],
         10.0,
     )
     values: dict[str, tuple[float, float]] = {}
@@ -126,6 +132,9 @@ def _swap_map(units: Sequence[str], run: Runner) -> dict[str, tuple[float, float
             raw = block.get(key, "")
             return round(int(raw) / 1048576, 1) if raw.isdigit() else 0.0
         values[unit] = (mib("MemorySwapCurrent"), mib("MemoryCurrent"))
+        raw_cpu = block.get("CPUUsageNSec", "")
+        if raw_cpu.isdigit():
+            _CPU[unit] = int(raw_cpu)
 
     block: dict[str, str] = {}
     for line in out.splitlines():
@@ -138,6 +147,55 @@ def _swap_map(units: Sequence[str], run: Runner) -> dict[str, tuple[float, float
         block[key.strip()] = raw.strip()
     flush(block)
     return values
+
+
+def _activity(units: Sequence[str]) -> dict[str, dict[str, Any] | None]:
+    """CPU consumed since the previous observation, per unit.
+
+    One sample cannot tell an idle app from a busy one, so the first request
+    reports `None` instead of inventing activity.
+    """
+    now = time.monotonic()
+    result: dict[str, dict[str, Any] | None] = {}
+    for unit in units:
+        cpu = _CPU.get(unit)
+        previous = _ACTIVITY.get(unit)
+        if cpu is None:
+            result[unit] = None
+            continue
+        _ACTIVITY[unit] = (now, cpu)
+        if previous is None:
+            result[unit] = None
+            continue
+        elapsed = max(0.001, now - previous[0])
+        delta_ms = max(0.0, (cpu - previous[1]) / 1e6)
+        result[unit] = {
+            "cpuMs": round(delta_ms, 1),
+            "elapsedS": round(elapsed, 1),
+            "idleS": round(elapsed, 1) if delta_ms == 0 else 0.0,
+            "active": delta_ms > ACTIVE_CPU_MS,
+        }
+    return result
+
+
+def importance(group: Mapping[str, Any], activity: Mapping[str, Any] | None) -> tuple[str, str]:
+    """Classify a group as `keep`, `optional`, `release-first` or `unknown`, with a reason."""
+    if group.get("protected"):
+        return "keep", "priorytet critical — nigdy nie zwalniana"
+    if activity is None:
+        return "unknown", "pierwszy pomiar — odśwież za chwilę, żeby zmierzyć aktywność"
+    if activity.get("active"):
+        return "keep", (
+            f"aktywna: {activity['cpuMs']} ms CPU w {activity['elapsedS']} s"
+        )
+    priority = str(group.get("priority") or "")
+    if priority in {"disposable", "low"}:
+        return "release-first", (
+            f"bezczynna ({activity['elapsedS']} s bez CPU) i priorytet {priority} — pierwsza do zwolnienia"
+        )
+    return "optional", (
+        f"bezczynna ({activity['elapsedS']} s bez CPU), ale priorytet {priority} — tylko gdy brak innych"
+    )
 
 
 def collect(
@@ -158,13 +216,14 @@ def collect(
         units = [line.split()[0] for line in raw.splitlines() if line.split()]
     wanted = [u for u in units if u.endswith((".service", ".scope"))]
     usage = _swap_map(wanted, runner)
+    activity = _activity(wanted)
     groups: list[dict[str, Any]] = []
     for unit in wanted:
         swap_mib, mem_mib = usage.get(unit, (0.0, 0.0))
         if swap_mib <= 0 and mem_mib <= 0:
             continue
         priority = priority_for(unit, table)
-        groups.append({
+        group = {
             "id": f"unit:{unit}",
             "kind": "unit",
             "name": unit,
@@ -174,7 +233,12 @@ def collect(
             "memoryMiB": mem_mib,
             "protected": priority == "critical",
             "action": "systemctl --user stop " + unit,
-        })
+        }
+        level, reason = importance(group, activity.get(unit))
+        group["activity"] = activity.get(unit)
+        group["importance"] = level
+        group["guidance"] = reason
+        groups.append(group)
     groups.sort(key=lambda g: (-g["weight"], -g["swapMiB"], g["name"]))
     return groups
 
@@ -201,10 +265,15 @@ def plan(
     for group in groups:
         if group.get("protected") or int(group.get("weight", 0)) < floor:
             continue
+        # An app that is working right now is not a candidate, whatever its priority.
+        if group.get("importance") == "keep":
+            continue
         steps.append({
             "id": group["id"],
             "name": group["name"],
             "priority": group["priority"],
+            "importance": group.get("importance"),
+            "guidance": group.get("guidance"),
             "swapMiB": group.get("swapMiB", 0.0),
             "action": group.get("action"),
         })

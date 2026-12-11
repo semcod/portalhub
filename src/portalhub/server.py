@@ -1028,10 +1028,12 @@ async function loadResources(){try{const r=await fetch('/api/resources',{cache:'
 function renderResources(){const el=document.getElementById('resources');if(!el)return;if(!RES){el.innerHTML='';return}
   if(RES.error){el.innerHTML='<h2>Zwalnianie zasobów</h2><div class="alert">'+esc(RES.error)+'</div>';return}
   const gs=RES.groups||[],sw=RES.swap||{},pl=RES.plan||{};
-  const rows=gs.map(g=>`<tr><td><input type="checkbox" class="rsel" value="${esc(g.id)}" ${g.protected?'disabled':''}></td><td>${esc(g.name)}</td><td>${esc(g.priority)}</td><td>${g.swapMiB?g.swapMiB+' MiB':'—'}</td><td class="meta">${g.protected?'chronione':'—'}</td></tr>`).join('');
+  const IMP={keep:['nie ruszać','bad'],'release-first':['do zwolnienia','ok'],optional:['opcjonalna','warn'],unknown:['brak pomiaru','']};
+  const rows=gs.map(g=>{const imp=IMP[g.importance]||['—',''];
+    return `<tr><td><input type="checkbox" class="rsel" value="${esc(g.id)}" ${g.protected?'disabled':''} ${g.importance==='release-first'?'checked':''}></td><td>${esc(g.name)}<div class="meta">${esc(g.guidance||'')}</div></td><td>${esc(g.priority)}</td><td>${g.swapMiB?g.swapMiB+' MiB':'—'}</td><td><span class="dot ${imp[1]}" title="${esc(g.guidance||'')}"></span> ${esc(imp[0])}</td></tr>`}).join('');
   el.innerHTML=`<h2>Zwalnianie zasobów — swap ${sw.swapPercent??'?'}%, cel ${pl.targetSwapPercent??'?'}%</h2>
     <div class="meta">plan: ${pl.plannedSwapMiB??0} MiB z ${(pl.steps||[]).length} grup, od priorytetu ${esc(pl.priorityFloor||'')} w dół</div>
-    <table><tr><th><input type="checkbox" id="rall"></th><th>Grupa</th><th>Priorytet</th><th>Swap</th><th></th></tr>${rows||'<tr><td colspan="5" class="empty">brak grup</td></tr>'}</table>
+    <table><tr><th><input type="checkbox" id="rall"></th><th>Grupa i uzasadnienie</th><th>Priorytet</th><th>Swap</th><th>Istotność</th></tr>${rows||'<tr><td colspan="5" class="empty">brak grup</td></tr>'}</table>
     <div class="links" style="margin-top:8px"><button onclick="releaseSelected()">Zwolnij zaznaczone</button> <button onclick="loadResources()">Odśwież</button></div>`;
   const all=document.getElementById('rall');if(all)all.onchange=()=>document.querySelectorAll('.rsel').forEach(c=>{if(!c.disabled)c.checked=all.checked});}
 async function releaseSelected(){const ids=[...document.querySelectorAll('.rsel:checked')].map(c=>c.value);

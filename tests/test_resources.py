@@ -113,3 +113,26 @@ def test_release_refuses_a_protected_unit_and_stops_the_rest():
     assert [item["ok"] for item in result["released"]] == [False, True]
     assert called == [["systemctl", "--user", "stop", "ollama.service"]]
     assert result["count"] == 2
+
+
+def test_importance_keeps_working_apps_and_frees_idle_low_priority_ones():
+    assert resources.importance({"protected": True}, None)[0] == "keep"
+    active = {"cpuMs": 120.0, "elapsedS": 5.0, "active": True}
+    level, reason = resources.importance({"priority": "disposable"}, active)
+    assert level == "keep" and "aktywna" in reason
+    idle = {"cpuMs": 0.0, "elapsedS": 12.0, "active": False}
+    assert resources.importance({"priority": "disposable"}, idle)[0] == "release-first"
+    assert resources.importance({"priority": "high"}, idle)[0] == "optional"
+    assert resources.importance({"priority": "low"}, None)[0] == "unknown"
+
+
+def test_plan_skips_a_group_that_is_working_right_now():
+    groups = [
+        {"id": "unit:busy", "name": "busy.service", "priority": "disposable", "weight": 4,
+         "swapMiB": 900.0, "importance": "keep", "action": "systemctl --user stop busy.service"},
+        {"id": "unit:idle", "name": "idle.service", "priority": "disposable", "weight": 4,
+         "swapMiB": 300.0, "importance": "release-first", "action": "systemctl --user stop idle.service"},
+    ]
+    plan = resources.plan(groups, current_swap_percent=90.0, target_swap_percent=85.0, swap_total_gib=40.0)
+    assert [step["name"] for step in plan["steps"]] == ["idle.service"]
+    assert plan["steps"][0]["importance"] == "release-first"
