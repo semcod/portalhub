@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import bootcron, notify, resources, willmux
+from . import bootcron, catalog, notify, resources, willmux
 from .boot_page import BOOT_HTML
 from .integrations_page import INTEGRATIONS_HTML
 
@@ -373,12 +373,15 @@ def listeners() -> dict[int, dict]:
             continue
         addr = addr.strip("[]")
         process = ""
-        match = re.search(r'users:\(\("([^"]+)"', line)
+        pid = None
+        match = re.search(r'users:\(\("([^"]+)",pid=(\d+)', line)
         if match:
             process = match.group(1)
+            pid = int(match.group(2))
         item = ports.setdefault(
-            int(port), {"port": int(port), "addrs": set(), "process": process}
+            int(port), {"port": int(port), "addrs": set(), "process": process, "pid": pid}
         )
+        item["pid"] = item.get("pid") or pid
         item["addrs"].add(addr)
         if process and not item["process"]:
             item["process"] = process
@@ -732,6 +735,63 @@ def capture_one(url: str) -> dict:
     return {"ok": True, "state": "capturing"}
 
 
+def service_catalog() -> dict:
+    """One classified row per listening port, with its systemd/docker owner."""
+    rows = cached("portals", DISCOVERY_TTL, portal_rows)
+    try:
+        pids = {port: item.get("pid") for port, item in listeners().items()}
+    except Exception:  # noqa: BLE001 - ss can fail; the catalog still works
+        pids = {}
+    owners = {port: catalog.owner_for_pid(pid) for port, pid in pids.items() if pid}
+    return catalog.build(rows, owners)
+
+
+SERVICE_ACTIONS = {"open", "restart", "stop", "start", "docker-restart", "docker-stop", "docker-start", "locate"}
+
+
+def service_action(port: int, action: str, *, confirm: bool) -> dict:
+    """Run one action the catalog offers for a port. Nothing implicit, nothing silent."""
+    if action not in SERVICE_ACTIONS:
+        return {"ok": False, "error": "action %r nie jest dozwolona" % action}
+    data = service_catalog()
+    row = next((item for item in data["rows"] if item["port"] == int(port)), None)
+    if row is None:
+        return {"ok": False, "error": "nie znam portu %s" % port}
+    if action not in row["actions"]:
+        return {"ok": False, "error": "ta usługa nie oferuje %s (dostępne: %s)"
+                % (action, ", ".join(row["actions"]) or "brak"), "available": row["actions"]}
+    if action == "open":
+        return {"ok": True, "action": action, "url": row["url"], "row": row}
+    if action == "locate":
+        groups = (cached("resources", 5.0, resources_snapshot).get("groups") or [])
+        match = next((g for g in groups if row.get("cgroup") and row["cgroup"].rstrip("/").endswith(g["name"])) , None)
+        return {"ok": bool(match), "action": action, "group": (match or {}).get("id"),
+                "label": (match or {}).get("label"), "row": row}
+    if not confirm:
+        return {"ok": False, "error": "confirm=true jest wymagane"}
+    if action.startswith("docker-"):
+        container = row.get("container")
+        if not container:
+            return {"ok": False, "error": "brak kontenera dla tego portu"}
+        verb = action.split("-", 1)[1]
+        done = subprocess.run(["docker", verb, container], capture_output=True, text=True, timeout=60, check=False)
+        result = {"ok": done.returncode == 0, "returncode": done.returncode,
+                  "stdout": (done.stdout or "")[-2000:], "stderr": (done.stderr or "")[-2000:]}
+    else:
+        unit, scope = row.get("unit"), row.get("scope")
+        if not unit or scope not in {"user", "system"}:
+            return {"ok": False, "error": "ten port nie ma jednostki systemd"}
+        if scope == "system" and os.environ.get("PORTALHUB_SYSTEM_CONTROL", "0") != "1":
+            return {"ok": False, "error": "sterowanie systemowe wyłączone (PORTALHUB_SYSTEM_CONTROL=1)"}
+        result = bootcron.boot_action(scope, unit, action)
+    for key in ("portals", "system", "resources"):
+        _cache.pop(key, None)
+    _invalidate_vms()
+    return {"ok": bool(result.get("ok")), "action": action, "unit": row.get("unit"),
+            "scope": row.get("scope"), "container": row.get("container"),
+            "receipt": result, "row": row}
+
+
 def _row_thumb(urls: list[dict]) -> dict | None:
     """Thumbnail descriptor for a portal row: cached PNG key + capture URL."""
     for item in urls:
@@ -826,6 +886,7 @@ def build_state() -> dict:
         "subdomains": subs,
         "containers": [c for c in containers if c["status"] and "Up" not in c["status"] or c["mappings"]][:80],
         "vms": vms,
+        "services": service_catalog(),
     }
 
 
@@ -1035,6 +1096,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send(200, "application/json", json.dumps(payload, ensure_ascii=False))
             return
+        if self.path.startswith("/api/services"):
+            self._send(200, "application/json",
+                       json.dumps(service_catalog(), ensure_ascii=False))
+            return
         if self.path.startswith("/api/alerts"):
             body = notify.status(cached("system", STATE_TTL, system_state))
             self._send(200, "application/json", json.dumps(body, ensure_ascii=False))
@@ -1104,6 +1169,21 @@ class Handler(BaseHTTPRequestHandler):
                 return
             result = portal_control(payload)
             self._send(200 if result.get("decision") == "allow" else 400, "application/json", json.dumps(result, ensure_ascii=False))
+            return
+        if self.path.startswith("/api/services/action"):
+            if not self._control_allowed():
+                self._send(403, "application/json", json.dumps({"ok": False, "error": "control denied"}))
+                return
+            try:
+                port = int(payload.get("port"))
+            except (TypeError, ValueError):
+                self._send(400, "application/json", json.dumps({"ok": False, "error": "port required"}))
+                return
+            result = service_action(port, str(payload.get("action") or ""),
+                                    confirm=bool(payload.get("confirm")))
+            body = {k: v for k, v in result.items() if k != "row"}
+            self._send(200 if result.get("ok") else 400, "application/json",
+                       json.dumps(body, ensure_ascii=False))
             return
         if self.path.startswith("/api/alerts/config"):
             if not self._control_allowed():
@@ -1312,7 +1392,11 @@ details{background:var(--panel);border:1px solid var(--line);border-radius:10px;
 summary{cursor:pointer;color:var(--dim)}pre{white-space:pre-wrap;font-size:12px;color:var(--dim);margin:8px 0 0}
 .alert{background:#2a1717;border:1px solid #5c2424;color:#ffb3ad;border-radius:8px;padding:8px 10px;margin-top:8px}
 .good{background:#10251a;border-color:#1d4228;color:#9be9a8}
-.empty{color:var(--dim);padding:12px}.navbtn{color:var(--acc);text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:7px 10px}.vmbtn{padding:2px 8px;font-size:11px;border-radius:6px;margin:1px}footer{color:var(--dim);font-size:11px;text-align:center;padding:24px}
+.empty{color:var(--dim);padding:12px}.navbtn{color:var(--acc);text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:7px 10px}.vmbtn{padding:2px 7px;font-size:11px;border-radius:6px;margin:1px 2px 1px 0;display:inline-block;white-space:nowrap}
+td details{display:inline}
+td summary{cursor:pointer;list-style:none;display:inline-block;border:1px solid var(--line);border-radius:6px;padding:1px 6px;margin-left:2px}
+td details[open] summary{margin-bottom:2px}
+td details a{margin-right:4px}footer{color:var(--dim);font-size:11px;text-align:center;padding:24px}
 </style></head><body>
 <header><div class="hrow">
   <div><h1>Portal Hub</h1><div class="sub" id="hostline">wykrywanie portali…</div></div>
@@ -1403,27 +1487,39 @@ function render(){
   const problems=[...(s.failed||[]).map(u=>({problem:'failed: '+u})),
     ...(s.restart_loops||[]).map(l=>({problem:`restart loop: ${l.unit} (${l.restarts}×, ${l.scope})`}))]
     .filter(p=>hit(p.problem));
-  const portals=(state.portals||[]).filter(p=>hit(p.name,p.port,(p.probe||{}).title||'',p.process||'',p.container||'',(p.urls||[]).map(u=>u.url).join(' '),p.kind));
   const stateCell=r=>`<span class="dot ${r.dot}"></span> ${esc(r.state)}`;
-  const portalCols=[{key:'name',label:'Nazwa'},{key:'port',label:'Port'},{key:'title',label:'Tytuł'},
-    {key:'state',label:'Status',html:stateCell},{key:'links',label:'Otwórz',html:r=>r.links},
-    {key:'thumb',label:'Podgląd',html:r=>r.thumb}];
-  const portalRow=p=>{const pr=p.probe||{};return {name:p.name,port:p.port,title:pr.title||'',dot:dot(pr),
-    state:pr.status?('HTTP '+pr.status):(pr.error||(p.kind==='svc'?'TCP':'brak odpowiedzi HTTP')),
-    thumb:p.thumb&&p.thumb.key?`<img class="thumb" loading="lazy" alt="podgląd ${esc(p.name)}" title="Kliknij, aby powiększyć (siatka 2 kolumn)" src="/thumb/${esc(p.thumb.key)}.png" data-url="${esc(p.thumb.url)}" onclick="openGallery('${esc(p.thumb.key)}')" onerror="thumbAsk(this)">`:'—',
-    links:(p.urls||[]).map(u=>`<a href="${esc(u.url)}" target="_blank" rel="noreferrer">${esc(u.label)}</a>`).join(' ')}};
-  const portalSets=[['pui','Portale (UI)','ui'],['papi','API i usługi','api'],['pctl','Sterowanie','ctl']]
-    .map(([key,title,kind])=>{const rows=portals.filter(p=>p.kind===kind).map(portalRow);
-      if(q&&!rows.length)return [key,''];
-      const bad=rows.filter(r=>r.dot==='bad').length;
-      const st=q?{cls:bad?'bad':'ok',text:rows.length+' trafień'}
-        :(bad?{cls:'bad',text:bad+' bez odpowiedzi'}:{cls:'ok',text:'wszystkie odpowiadają'});
-      return [key,dsRender(key,title+(q?` — filtr „${q}”`:''),rows,portalCols,{status:st})]});
-  const svcRows=(state.portals||[]).filter(p=>p.kind==='svc'&&hit(p.name,p.port,p.container||'',p.process||''))
-    .map(p=>({port:p.port,name:p.name,proc:p.container||p.process||'—',access:p.lan?'LAN':'loopback'}));
-  const svcHtml=(q&&!svcRows.length)?'':dsRender('svc','Pozostałe porty TCP',svcRows,
-    [{key:'port',label:'Port'},{key:'name',label:'Nazwa'},{key:'proc',label:'Proces / kontener'},{key:'access',label:'Dostęp'}],
-    {mode:'panels'});
+  const CATDOT={gui:'ok',tui:'warn',api:'',ctl:'ok',service:'',raw:'idle'};
+  const catCell=r=>`<span class="dot ${CATDOT[r.category]||''}" title="${esc(r.categoryLabel)}"></span> ${esc(r.categoryLabel)}`;
+  const svcIsWeb=r=>r.web!==false;
+  const svcButton=(r,a)=>{const label={restart:'↻ restart',stop:'■ stop',start:'▷ start','docker-restart':'↻ docker','docker-stop':'■ docker',locate:'⛶ grupa'}[a]||a;
+    return `<button class="vmbtn" title="${esc(a)}${r.unit?' ('+r.unit+')':''}" onclick="svcAction(${r.port},'${a}')">${label}</button>`};
+  const svcAcciones=r=>(r.actions||[]).filter(a=>a!=='open').map(a=>svcButton(r,a)).join(' ')||'<span class="meta">brak</span>';
+  const svcCols=[
+    {key:'category',label:'Kategoria',html:catCell},
+    {key:'name',label:'Usługa',html:r=>`<b>${esc(r.name)}</b><div class="meta">rodzina: ${esc(r.family)}${r.unit?' · '+esc(r.unit):''}${r.cgroup&&!r.unit?' · '+esc(r.cgroup.split('/').pop()):''}</div>`},
+    {key:'port',label:'Port'},
+    {key:'state',label:'Status',html:r=>{const pr=r.probe||{};
+      if(!svcIsWeb(r))return `<span class="dot idle" title="port TCP nasłuchuje — HTTP nie jest tu oczekiwany"></span> TCP<div class="meta">${esc(r.process||r.container||'')}</div>`;
+      return `${stateCell({dot:dot(pr),state:pr.status?('HTTP '+pr.status):(pr.error||'brak HTTP')})}<div class="meta">${esc(pr.title||'')}</div>`}},
+    {key:'proc',label:'Proces / kontener',html:r=>esc(r.container||r.process||'—')},
+    {key:'actions',label:'Akcje',html:r=>svcAcciones(r)},
+    {key:'links',label:'Otwórz',html:r=>{const us=r.urls||[];if(!us.length)return '—';const rest=us.slice(1);
+      return `<a href="${esc(us[0].url)}" target="_blank" rel="noreferrer">${esc(us[0].label)}</a>`+(rest.length?` <details><summary class="meta">+${rest.length}</summary>${rest.map(u=>`<a href="${esc(u.url)}" target="_blank" rel="noreferrer">${esc(u.label)}</a>`).join('')}</details>`:'')}},
+    {key:'thumb',label:'Podgląd',html:r=>r.thumb&&r.thumb.key?`<img class="thumb" loading="lazy" alt="podgląd ${esc(r.name)}" title="Kliknij, aby powiększyć (siatka 2 kolumn)" src="/thumb/${esc(r.thumb.key)}.png" data-url="${esc(r.thumb.url)}" onclick="openGallery('${esc(r.thumb.key)}')" onerror="thumbAsk(this)">`:'—'}];
+  const svcAll=(state.services&&state.services.rows)||[];
+  const svcCats=(state.services&&state.services.categories)||[];
+  const svcSel=(DS.svc&&DS.svc.cat)||'';
+  const svcRows=svcAll.filter(r=>(!svcSel||r.category===svcSel)&&hit(r.name,r.family,r.port,r.process||'',r.container||'',r.categoryLabel,r.unit||''));
+  const svcWeb=svcRows.filter(svcIsWeb);
+  const svcBad=svcWeb.filter(r=>dot(r.probe||{})==='bad').length;
+  const svcWarn=svcWeb.filter(r=>dot(r.probe||{})==='warn').length;
+  const svcChips=[{id:'',label:'Wszystkie',count:svcAll.length}].concat(svcCats)
+    .map(c=>`<button class="mtab${svcSel===c.id?' on':''}" onclick="dsCat('svc','${esc(c.id)}')">${esc(c.label)} ${c.count}</button>`).join('');
+  const svcHtml=(q&&!svcRows.length)?'':dsRender('svc','Katalog usług — jedna tabela, bez duplikatów',svcRows,svcCols,
+    {toolbar:`<div class="links" style="margin:0 0 8px">${svcChips}</div>`,
+     status:{cls:(svcBad+svcWarn)?'warn':'ok',
+       text:`${svcRows.length} usług · ${svcWeb.length} web · ${svcBad+svcWarn?`${svcBad+svcWarn} problemów (${svcWarn} 4xx/5xx, ${svcBad} brak odpowiedzi)`:'każda usługa web odpowiada'}`}});
+
   const subs=(state.subdomains||[]).filter(r=>!r.name.includes('*')&&hit(r.name,r.ip)).slice(0,120)
     .map(r=>({name:r.name,ip:r.ip,dot:dot(r.probe),state:r.probe&&r.probe.status?('HTTP '+r.probe.status):'—',
       links:`<a href="http://${esc(r.name)}/" target="_blank">http</a> · <a href="https://${esc(r.name)}/" target="_blank">https</a>`}));
@@ -1450,7 +1546,7 @@ function render(){
   const closedCount=Object.keys(DS).filter(k=>DS[k]&&DS[k].closed).length;
   const groups=(RES&&RES.groups)||[];
   const foundCats=!q?[]:[
-    ['Portale i usługi',portals.map(p=>`<a href="${esc((((p.urls||[])[0]||{}).url)||'#')}" target="_blank" rel="noreferrer">${hl(p.name)}</a> <span class="meta">:${esc(p.port)} ${esc((p.probe||{}).title||'')}</span>`)],
+    ['Usługi',svcAll.filter(p=>hit(p.name,p.family,p.port,p.process||'',p.container||'',p.categoryLabel)).map(p=>`<a href="${esc(p.url||'#')}" target="_blank" rel="noreferrer">${hl(p.name)}</a> <span class="meta">:${esc(p.port)} ${esc(p.categoryLabel)}</span>`)],
     ['VMs',vms.map(v=>`${hl(v.name)} <span class="meta">${esc(v.id)} · ${esc(v.state||'?')}</span>`)],
     ['Problemy',problems.map(p=>hl(p.problem))],
     ['Subdomeny',(state.subdomains||[]).filter(r=>hit(r.name,r.ip)).map(r=>hl(r.name))],
@@ -1473,7 +1569,6 @@ function render(){
   document.getElementById('app').appendChild(ensureEl('resources'));
   mount('closed',closedCount?`<div class="links" style="margin:10px 0"><button onclick="dsRestore()">Pokaż zamknięte sekcje (${closedCount})</button><span class="meta">sekcje odświeżają się niezależnie; ⏸ zamraża jedną sekcję</span></div>`:'');
   mount('found',foundHtml);
-  portalSets.forEach(([key,html])=>mount(key,html));
   mount('vms',vmHtml);mount('prob',probHtml);mount('svc',svcHtml);mount('sub',subHtml);
   mount('timers',timerHtml);mount('top',topHtml);
   mount('meta',`<div class="meta" style="margin-top:10px">${ur}${q?` · filtr aktywny: sekcje bez trafień są ukryte`:''}</div>`);
@@ -1559,6 +1654,21 @@ function dsSave(){try{localStorage.setItem('ph.ds',JSON.stringify(DS))}catch(e){
 function dsMode(key,m){DS[key]=Object.assign(DS[key]||{},{mode:m});dsSave();render();if(key==='res')loadResources()}
 function dsClose(key){DS[key]=Object.assign(DS[key]||{},{closed:true});dsSave();render();if(key==='res')loadResources()}
 function dsRestore(){Object.keys(DS).forEach(k=>{if(DS[k]&&DS[k].closed)DS[k].closed=false});dsSave();render();loadResources()}
+function dsCat(key,cat){DS[key]=Object.assign(DS[key]||{},{cat:cat});dsSave();LAST[key]=null;render()}
+async function svcAction(port,action){const names={restart:'restart',stop:'zatrzymać',start:'uruchomić','docker-restart':'zrestartować kontener','docker-stop':'zatrzymać kontener',locate:'pokazać grupę zasobów'};
+  if(action!=='open'){const verb=names[action]||action;
+    if(!confirm('Czy '+verb+' usługę na porcie '+port+'?'))return}
+  try{const r=await fetch('/api/services/action',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({port:port,action:action,confirm:true})});
+    const j=await r.json();
+    if(action==='open'&&j.url){window.open(j.url,'_blank','noreferrer');return}
+    if(action==='locate'){if(j.ok){openResourcesGroup(j.group)}else{alert(j.error||'nie znaleziono grupy')}return}
+    alert((j.ok?'ok: ':'błąd: ')+(j.error||j.unit||j.container||'')+(j.receipt&&j.receipt.stderr?'\n'+j.receipt.stderr.slice(0,300):''));
+    await load()
+  }catch(e){alert('błąd: '+e)}}
+function openResourcesGroup(id){if(!id)return;const el=document.getElementById('ds-res');if(!el)return;
+  el.scrollIntoView({block:'start'});el.querySelectorAll('.rsel').forEach(c=>{c.checked=c.value===id});
+  if(!document.getElementById('ds-res'))return}
 function dsFreeze(key){DS[key]=Object.assign(DS[key]||{},{frozen:!sectionFrozen(key)});dsSave();LAST[key]=null;LAST['#'+key]=null;ALLOW[key]=true;ALLOW[key==='res'?'resources':key]=true;render();if(key==='res')loadResources()}
 const MODES=[['table','Tabela'],['panels','Panele'],['json','JSON']];
 function dsRender(key,title,rows,cols,opts){opts=opts||{};const st=DS[key]||{};if(st.closed)return '';
@@ -1566,11 +1676,12 @@ function dsRender(key,title,rows,cols,opts){opts=opts||{};const st=DS[key]||{};i
   const status=opts.status?`<span class="badge ${opts.status.cls||''}" title="${esc(opts.status.title||'')}">${esc(opts.status.text)}</span>`:'';
   const switcher=MODES.map(([m,label])=>`<button class="mtab${m===mode?' on':''}" onclick="dsMode('${key}','${m}')">${label}</button>`).join('');
   const frozen=!!(DS[key]&&DS[key].frozen);
+  const toolbar=opts.toolbar||'';
   let body;
   if(mode==='json'){body=`<pre class="ds-json">${esc(JSON.stringify(rows,null,2))}</pre>`}
   else if(mode==='panels'){body=`<div class="grid">${rows.map(r=>`<div class="card"><div class="nm">${esc(String(r[cols[0].key]??''))}</div>${cols.slice(1).map(c=>`<div class="meta">${esc(c.label)}: ${c.html?c.html(r):esc(String(r[c.key]??'—'))}</div>`).join('')}${opts.actions?`<div class="links">${opts.actions(r)}</div>`:''}</div>`).join('')||'<div class="empty">brak rekordów</div>'}</div>`}
   else{body=`<table class="dt"><thead><tr>${cols.map(c=>`<th>${esc(c.label)}</th>`).join('')}${opts.actions?'<th>Akcje</th>':''}</tr></thead><tbody>${rows.map(r=>`<tr${opts.rowAttr?' '+opts.rowAttr(r):''}>${cols.map(c=>`<td>${c.html?c.html(r):esc(String(r[c.key]??'—'))}</td>`).join('')}${opts.actions?`<td>${opts.actions(r)}</td>`:''}</tr>`).join('')||`<tr><td colspan="${cols.length+1}" class="empty">brak rekordów</td></tr>`}</tbody></table>`}
-  return `<section class="ds" id="ds-${key}"><div class="ds-head"><b>${esc(title)}</b><span class="badge" title="rekordy">${rows.length}</span>${status}${frozen?'<span class="badge warn" title="sekcja zamrożona — dane nie odświeżają się">zamrożona</span>':''}<span class="ds-actions">${switcher}<button class="fz${frozen?' on':''}" title="${frozen?'Wznów odświeżanie tej sekcji':'Zamróź tę sekcję (bez odświeżania)'}" onclick="dsFreeze('${key}')">${frozen?'▶':'❚❚'}</button><button class="x" title="Zamknij tę sekcję" onclick="dsClose('${key}')">✕</button></span></div><div class="ds-body">${body}</div></section>`;}
+  return `<section class="ds" id="ds-${key}"><div class="ds-head"><b>${esc(title)}</b><span class="badge" title="rekordy">${rows.length}</span>${status}${frozen?'<span class="badge warn" title="sekcja zamrożona — dane nie odświeżają się">zamrożona</span>':''}<span class="ds-actions">${switcher}<button class="fz${frozen?' on':''}" title="${frozen?'Wznów odświeżanie tej sekcji':'Zamróź tę sekcję (bez odświeżania)'}" onclick="dsFreeze('${key}')">${frozen?'▶':'❚❚'}</button><button class="x" title="Zamknij tę sekcję" onclick="dsClose('${key}')">✕</button></span></div><div class="ds-body">${toolbar}${body}</div></section>`;}
 const THUMB_ASKED={};
 let THUMBS={};
 let LBKEY='';

@@ -54,6 +54,10 @@ def main(argv: list[str] | None = None) -> int:
     res_release.add_argument("--confirm", action="store_true", help="wymagane, żeby naprawdę zatrzymać")
     res_release.add_argument("--json", action="store_true")
 
+    services = sub.add_parser("services", help="katalog usług: jedna tabela, bez duplikatów")
+    services.add_argument("--json", action="store_true")
+    services.add_argument("--cat", default="", help="gui|tui|api|ctl|service|raw")
+
     alerts = sub.add_parser("alerts", help="alerty zasobów: show, check, test")
     alerts_sub = alerts.add_subparsers(dest="alerts_command", required=True)
     al_show = alerts_sub.add_parser("show", help="bieżące alerty, progi i kanały jako JSON")
@@ -111,6 +115,22 @@ def main(argv: list[str] | None = None) -> int:
         return _resources_release(
             [item for item in args.ids.split(",") if item], args.confirm, args.json
         )
+    if args.command == "services":
+        from . import server
+
+        data = server.service_catalog()
+        rows = [r for r in data["rows"] if not args.cat or r["category"] == args.cat]
+        if args.json:
+            _print({**data, "rows": rows, "count": len(rows)}, True)
+            return 0
+        print(f"{len(rows)} usług w {len(data['categories'])} kategoriach")
+        print(f"{'KATEGORIA':<16} {'PORT':>6}  {'NAZWA':<34} {'STATUS':<22} AKCJE")
+        for row in rows:
+            probe = row.get("probe") or {}
+            state = ("HTTP %s" % probe["status"]) if probe.get("status") else (probe.get("error") or "TCP")
+            print(f"{row['category']:<16} {row['port']:>6}  {row['name'][:34]:<34} {state[:22]:<22} "
+                  f"{','.join(row['actions']) or 'brak'}")
+        return 0
     if args.command == "alerts":
         return _alerts(args)
     if args.command == "uri":

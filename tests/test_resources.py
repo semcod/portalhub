@@ -258,10 +258,10 @@ def test_index_emits_every_dataset_section():
     from portalhub import server
 
     html = server.INDEX_HTML
-    # portal groups are declared as [key, title, kind] triples and streamed through dsRender
-    for key in ("pui", "papi", "pctl"):
-        assert "['%s'," % key in html, key
-    assert "dsRender(key,title" in html
+    # one catalog table replaced the four overlapping portal tables
+    assert "dsRender('svc','Katalog usług" in html
+    for gone in ("'pui'", "'papi'", "'pctl'"):
+        assert gone not in html, gone
     for key in ("vms", "prob", "svc", "sub", "timers", "top", "res", "found", "notify"):
         assert "dsRender('%s'" % key in html, key
     for marker in ("dsMode(", "dsClose(", "dsRestore(", "dsFreeze(", 'class="mtab'):
@@ -277,8 +277,9 @@ def test_page_searches_and_groups_all_data_locally():
         assert marker in html, marker
     assert "id=\"q\"" in html and "Szukaj we wszystkich danych" in html
     # a filtered category with no match is hidden, so the page stays categorized
-    assert "if(q&&!rows.length)return [key,''];" in html
-    for cat in ("Portale i usługi", "VMs", "Problemy", "Subdomeny", "Timery", "Top procesy", "Grupy zasobów"):
+    # one table, so a filtered-out category is hidden through its row filter only
+    assert "(q&&!svcRows.length)?''" in html
+    for cat in ("Usługi", "VMs", "Problemy", "Subdomeny", "Timery", "Top procesy", "Grupy zasobów"):
         assert cat in html, cat
 
 
@@ -346,7 +347,7 @@ def test_thumbnail_gallery_is_a_two_column_grid_with_one_line_meta():
     assert 'id="lb"' in html and 'id="lb-grid"' in html
     assert ".lb-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))" in html
     assert "function openGallery(" in html and "function closeGallery(" in html
-    assert "openGallery('${esc(p.thumb.key)}')" in html  # clicking a thumbnail opens it
+    assert "onclick=\"openGallery('${esc(r.thumb.key)}')\"" in html  # clicking a thumbnail opens it
     assert 'id="gallery"' in html  # and there is a header entry point
     # one single line of information per thumbnail, with icon glyphs
     assert "function lbLine(" in html and 'class="lb-line"' in html

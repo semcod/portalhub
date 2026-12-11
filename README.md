@@ -214,6 +214,35 @@ klucz i własny podpis treści:
 - `❚❚ Pauza` w nagłówku strony wstrzymuje cały cykl (stan w `localStorage`,
   `▶ Wznów` przywraca), `Odśwież` działa zawsze.
 
+### Katalog usług: jedna tabela, zero duplikatów
+
+Cztery nakładające się tabele („Portale (UI)”, „API i usługi”, „Sterowanie”,
+„Pozostałe porty TCP”) zastąpił **jeden katalog**: dokładnie **jeden wiersz na
+port** (`wellmanifest.portalhub/catalog/v1`), z kategorią i rodzinnym produktem.
+
+| Kategoria | Co zawiera |
+| --- | --- |
+| Aplikacje GUI | strony i pulpity (HTTP UI, VNC/X11) |
+| Aplikacje TUI | programy terminalowe nasłuchujące na porcie (htop, cline, tmux…) |
+| API i usługi | backendy HTTP |
+| Sterowanie | panele kontrolne |
+| Usługi systemowe | porty < 1024, kontenery bez HTTP |
+| Surowe porty | efemeryczne python/ssh bez jednostki i bez kontenera |
+
+- **Chipsy kategorii** (`Wszystkie · GUI · TUI · API · Sterowanie · Usługi · Surowe`)
+  filtrują jedną tabelę — nie tworzą kopii wierszy,
+- kolumna **Akcje** to realne możliwości wiersza: `↻ restart`, `■ stop`,
+  `▷ start` (jednostka systemd z `/proc/<pid>/cgroup`), `↻/■ docker`
+  (kontener), `⛶ grupa` (proces w scope terminala → skok do „Zwalniania zasobów”),
+- każda akcja wymaga potwierdzenia, sterowanie systemowe wymaga
+  `PORTALHUB_SYSTEM_CONTROL=1`, a endpoint jest za bramką loopback/token,
+- licznik w nagłówku mówi prawdę: `N usług · M web · K problemów (X 4xx/5xx, Y brak)`
+  — porty TCP bez HTTP (VNC, TUI, ssh) **nie** są liczone jako „brak odpowiedzi”,
+- adresy w kolumnie „Otwórz” są zwinięte do `localhost +N` (jeden wpis zamiast pięciu).
+
+API: `GET /api/services`, `POST /api/services/action {port,action,confirm}`.
+CLI: `portalhub services [--cat gui|tui|api|ctl|service|raw] [--json]`.
+
 ### Sekcje danych: Tabela / Panele / JSON + zamykanie
 
 Każdy zbiór danych (zasoby, portale UI/API/sterowanie, VM, problemy, porty TCP,
