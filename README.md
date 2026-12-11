@@ -298,7 +298,18 @@ Filtry są zapisane w adresie, więc widok można dodać do zakładek i wysłać
 /?cat=gui                   # tylko kategoria gui (tui|api|ctl|service|raw|problems)
 /?cat=problems              # tylko wiersze z problemem (4xx/5xx albo brak odpowiedzi)
 /?q=connect&cat=api&group=family
+/?view=grid                     # otwiera siatkę (grid) 2 kolumn
+/?view=grid&grid=7070           # siatka + karta portu 7070 wyróżniona i przewinięta
+/?view=grid&grid=7070&cat=gui   # ta sama siatka, zawężona do kategorii
 ```
+
+Siatka jest opisana w adresie tak samo jak tabela: `view=grid` mówi **że to siatka**,
+`grid=<port>` **która karta**, a `cat`/`q` **jaki zakres**. Hover na karcie pokazuje
+`title` z pełną tożsamością (`siatka: wszystkie usługi · 2 kolumny · karta #53 port 53`),
+a numer portu (`#53`) pojawia się w rogu karty; nagłówek siatki zawsze mówi, w której
+siatce pracujesz. Gdy link wskazuje kartę, której w siatce nie ma (np. kontener
+zatrzymany bez opublikowanego portu), siatka mówi to wprost: `karta #18123 nie
+występuje w tej siatce` + link „pokaż wszystkie usługi”.
 
 `readUrl()` stosuje je przy starcie, `syncUrl()` (`history.replaceState`) aktualizuje
 adres przy każdej zmianie filtra, trybu i grupowania — bez przeładowania strony.
