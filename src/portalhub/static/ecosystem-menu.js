@@ -2,11 +2,12 @@
 (function () {
   const KEY = 'wellmanifest.ecoMenu';
   const HOST_ICONS = { heyasa:'H', personauth:'P', lockerless:'L', tellmesh:'T', oqllm:'Q', cybermysz:'C' };
+  const safePath = p => p && /^[MmLlHhVvCcSsQqTtAaZz0-9.,\s-]+$/.test(p) ? p : null;
   const iconFor = (href, explicit) => {
     if (explicit) return explicit;
     try { const h = new URL(href, location.href).hostname.replace(/^www\./, '').split('.')[0]; return HOST_ICONS[h] || h.slice(0,1).toUpperCase(); } catch { return '?'; }
   };
-  const svg = ch => `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6"/><text x="12" y="16" text-anchor="middle" font-size="10" font-weight="700" fill="currentColor" font-family="system-ui">${ch}</text></svg>`;
+  const svg = (ch, path) => path ? `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="${path}" fill="currentColor"/></svg>` : `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6"/><text x="12" y="16" text-anchor="middle" font-size="10" font-weight="700" fill="currentColor" font-family="system-ui">${ch}</text></svg>`;
   const CSS = `
   nav.eco-menu{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;padding:.25rem .5rem}
   nav.eco-menu>a{display:inline-flex;align-items:center;gap:.42rem;padding:.3rem .55rem;border-radius:8px;text-decoration:none;color:inherit;white-space:nowrap}
@@ -31,6 +32,17 @@
   const style = document.createElement('style'); style.textContent = CSS; document.head.appendChild(style);
   const prefs = (() => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } })();
   function save(p){ try { localStorage.setItem(KEY, JSON.stringify(p)); } catch {} }
+  function syncLinks(nav){
+    const orientation = nav.dataset.ecoOrientation, labels = nav.dataset.ecoLabels;
+    nav.querySelectorAll('a[href]').forEach(a => {
+      let u; try { u = new URL(a.getAttribute('href'), location.href); } catch { return; }
+      if (!/^https?:$/.test(u.protocol)) return;
+      if (orientation === 'left') u.searchParams.set('eco','left'); else u.searchParams.delete('eco');
+      if (labels === 'hidden') u.searchParams.set('labels','0'); else u.searchParams.delete('labels');
+      a.setAttribute('href', u.toString());
+    });
+  }
+
   function setup(nav){
     if (nav.dataset.ecoReady) return; nav.dataset.ecoReady = '1'; nav.classList.add('eco-menu');
     const url = new URL(location.href); const q = url.searchParams;
@@ -42,7 +54,7 @@
     nav.querySelectorAll('a').forEach(a => {
       if (a.querySelector('.eco-icon')) return;
       const text = a.textContent.trim(); if (!text) return;
-      const icon = document.createElement('span'); icon.className='eco-icon'; icon.innerHTML = svg(iconFor(a.href, a.dataset.ecoIcon));
+      const icon = document.createElement('span'); icon.className='eco-icon'; icon.innerHTML = svg(iconFor(a.href, a.dataset.ecoIcon), safePath(a.dataset.ecoSvg));
       a.insertBefore(icon, a.firstChild);
       if (!a.querySelector('.eco-label')) { const label=document.createElement('span'); label.className='eco-label'; label.textContent=text; a.textContent=''; a.append(icon,label); }
       a.title = a.title || a.getAttribute('aria-label') || text;
@@ -52,13 +64,14 @@
     const mk = (label, svgPath, handler) => { const b=document.createElement('button'); b.type='button'; b.title=label; b.setAttribute('aria-label',label); b.innerHTML=`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">${svgPath}</svg>`; b.addEventListener('click',handler); controls.appendChild(b); return b; };
     mk('Przełącz orientację (góra/lewo)', '<path d="M4 5h16M4 12h9M4 19h16"/><path d="M17 9l3 3-3 3"/>', () => {
       const next = nav.dataset.ecoOrientation === 'left' ? 'top' : 'left';
-      nav.dataset.ecoOrientation = next; document.body.classList.toggle('eco-left', next === 'left'); prefs.orientation=next; save(prefs);
+      nav.dataset.ecoOrientation = next; document.body.classList.toggle('eco-left', next === 'left'); prefs.orientation=next; save(prefs); syncLinks(nav);
     });
     mk('Pokaż/ukryj etykiety', '<path d="M3 6h18M3 12h12M3 18h18"/>', () => {
       const next = nav.dataset.ecoLabels === 'hidden' ? 'visible' : 'hidden';
-      nav.dataset.ecoLabels = next; prefs.labels=next; save(prefs);
+      nav.dataset.ecoLabels = next; prefs.labels=next; save(prefs); syncLinks(nav);
     });
     nav.appendChild(controls);
+    syncLinks(nav);
   }
   function boot(){ document.querySelectorAll('nav.heyasa-eco,nav[data-eco-menu]').forEach(setup); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();

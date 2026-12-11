@@ -132,4 +132,4 @@ def test_ecosystem_menu_asset():
     from pathlib import Path
     asset = Path(__file__).parents[1] / "src/portalhub/static/ecosystem-menu.js"
     assert asset.is_file() and "heyasa-eco" in asset.read_text(encoding="utf-8")
-    assert "data-eco-orientation" in asset.read_text(encoding="utf-8")
+    assert "data-eco-orientation" in asset.read_text(encoding="utf-8") and "syncLinks" in asset.read_text(encoding="utf-8")
