@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import bootcron, resources, willmux
+from . import bootcron, notify, resources, willmux
 from .boot_page import BOOT_HTML
 from .integrations_page import INTEGRATIONS_HTML
 
@@ -1035,6 +1035,10 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send(200, "application/json", json.dumps(payload, ensure_ascii=False))
             return
+        if self.path.startswith("/api/alerts"):
+            body = notify.status(cached("system", STATE_TTL, system_state))
+            self._send(200, "application/json", json.dumps(body, ensure_ascii=False))
+            return
         if self.path.startswith("/api/metrics/history"):
             self._send(200, "application/json", json.dumps(metrics_history(), ensure_ascii=False))
             return
@@ -1100,6 +1104,36 @@ class Handler(BaseHTTPRequestHandler):
                 return
             result = portal_control(payload)
             self._send(200 if result.get("decision") == "allow" else 400, "application/json", json.dumps(result, ensure_ascii=False))
+            return
+        if self.path.startswith("/api/alerts/config"):
+            if not self._control_allowed():
+                self._send(403, "application/json", json.dumps({"ok": False, "error": "control denied"}))
+                return
+            cfg = notify.save_config(payload.get("patch") or payload or {})
+            body = notify.status(cached("system", STATE_TTL, system_state), cfg)
+            body["ok"] = True
+            self._send(200, "application/json", json.dumps(body, ensure_ascii=False))
+            return
+        if self.path.startswith("/api/alerts/test"):
+            if not self._control_allowed():
+                self._send(403, "application/json", json.dumps({"ok": False, "error": "control denied"}))
+                return
+            alert = {"code": "test", "title": "Test powiadomienia PortalHub",
+                     "detail": "kanał %s" % (payload.get("channel") or "wszystkie"),
+                     "severity": "bad", "speech": "Test powiadomień PortalHub. Zasoby są w porządku."}
+            cfg = notify.load_config()
+            results = notify.dispatch([alert], cfg=cfg, subject="PortalHub: test powiadomienia",
+                                      intro="To jest test powiadomień o zasobach.")
+            self._send(200, "application/json", json.dumps({"ok": True, "channels": results},
+                                                           ensure_ascii=False))
+            return
+        if self.path.startswith("/api/alerts/check"):
+            if not self._control_allowed():
+                self._send(403, "application/json", json.dumps({"ok": False, "error": "control denied"}))
+                return
+            body = notify.check(cached("system", STATE_TTL, system_state),
+                                dry_run=bool(payload.get("dryRun")))
+            self._send(200, "application/json", json.dumps(body, ensure_ascii=False))
             return
         if self.path.startswith("/api/thumbs/capture"):
             if not self._control_allowed():
@@ -1410,6 +1444,7 @@ function render(){
   if(qc)qc.innerHTML=q?`<b>${foundTotal}</b> ${plu(foundTotal,'trafienie','trafienia','trafień')}`:'';
   mount('tiles',`<div class="tiles">${tiles.map(([k,v])=>`<div class="tile"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`).join('')}</div>`);
   mount('alerts',alertHtml);
+  mount('notify',notifyHtml());
   document.getElementById('app').appendChild(ensureEl('chart'));
   document.getElementById('app').appendChild(ensureEl('resources'));
   mount('closed',closedCount?`<div class="links" style="margin:10px 0"><button onclick="dsRestore()">Pokaż zamknięte sekcje (${closedCount})</button><span class="meta">sekcje odświeżają się niezależnie; ⏸ zamraża jedną sekcję</span></div>`:'');
@@ -1420,8 +1455,68 @@ function render(){
   mount('meta',`<div class="meta" style="margin-top:10px">${ur}${q?` · filtr aktywny: sekcje bez trafień są ukryte`:''}</div>`);
   document.getElementById('stamp').textContent='akt. '+state.generated_at;
 }
+let ALERTS=null;
+async function loadAlerts(){try{const r=await fetch('/api/alerts',{cache:'no-store'});ALERTS=await r.json()}catch(e){ALERTS=null}checkVoice()}
+const VOICESET=new Set();
+function voiceOn(){try{return localStorage.getItem('ph.voice')==='1'}catch(e){return false}}
+function toggleVoice(){const on=!voiceOn();try{localStorage.setItem('ph.voice',on?'1':'0')}catch(e){}
+  if(on){beep();say('Powiadomienia głosowe włączone.')}render()}
+function say(text){if(!voiceOn())return;try{const u=new SpeechSynthesisUtterance(text);u.lang='pl-PL';u.rate=0.97;
+  const v=(speechSynthesis.getVoices()||[]).find(x=>String(x.lang||'').toLowerCase().startsWith('pl'));if(v)u.voice=v;
+  speechSynthesis.cancel();speechSynthesis.speak(u)}catch(e){}}
+function beep(){try{const C=window.AudioContext||window.webkitAudioContext;if(!C)return;
+  const ctx=window.__phac||(window.__phac=new C());if(ctx.state==='suspended')ctx.resume();
+  const o=ctx.createOscillator(),g=ctx.createGain();o.type='sine';o.frequency.value=880;
+  g.gain.value=0.07;o.connect(g);g.connect(ctx.destination);o.start();
+  setTimeout(()=>{try{o.stop()}catch(e){}},260)}catch(e){}}
+function checkVoice(){const codes=((ALERTS&&ALERTS.alerts)||[]).map(a=>a.code);
+  const fresh=codes.filter(c=>!VOICESET.has(c));
+  codes.forEach(c=>VOICESET.add(c));
+  if(!voiceOn()||!fresh.length)return;
+  beep();
+  const said=((ALERTS&&ALERTS.alerts)||[]).filter(a=>fresh.includes(a.code)).slice(0,3).map(a=>a.speech||a.title);
+  say(said.join(' '))}
+async function alertAction(path,body){try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+  const j=await r.json();
+  if(path.includes('test'))alert('Kanały:\n'+((j.channels||[]).map(c=>c.channel+' = '+c.state+(c.reason?' ('+c.reason+')':'')).join('\n')||j.error||'brak'));
+  else if(path.includes('check'))alert('Aktywne: '+((j.active||[]).join(', ')||'brak')+'\nWysłano: '+((j.notifications||[]).length));
+  await loadAlerts();render()}catch(e){alert('błąd: '+e)}}
+function notifyHtml(){if(!ALERTS)return '';
+  const al=ALERTS.alerts||[],ch=ALERTS.channels||{},hist=(ALERTS.history||[]).slice(-5);
+  const cols=[{key:'title',label:'Warunek',html:r=>`<b>${esc(r.title)}</b><div class="meta">${esc(r.code)}</div>`},
+    {key:'detail',label:'Szczegóły'},{key:'value',label:'Wartość',html:r=>`<b>${esc(String(r.value))}${esc(r.unit)}</b>`},
+    {key:'threshold',label:'Próg',html:r=>esc(String(r.threshold)+r.unit)},
+    {key:'severity',label:'Waga',html:r=>`<span class="badge ${r.severity==='bad'?'bad':'warn'}">${esc(r.severity)}</span>`}];
+  const sec=dsRender('notify',`Alerty zasobów — ${al.length?al.length+' aktywnych':'wszystko w normie'}`,al,cols,
+    al.length?{status:{cls:'bad',text:al.length+' alertów'}}:{status:{cls:'ok',text:'brak alertów'}});
+  const badge=(x,label)=>`<span class="badge ${x.ready&&x.enabled?'ok':(x.enabled?'warn':'')}">${esc(label)}: ${x.enabled?(x.ready?'gotowy':'niegotowy'):'wyłączony'}</span>`;
+  const cfg=`<section class="ds" id="ds-notifycfg"><div class="ds-head"><b>Kanały powiadomień</b>
+    <span class="badge ${voiceOn()?'ok':''}">dźwięk w karcie: ${voiceOn()?'wł.':'wył.'}</span></div><div class="ds-body">
+    <div class="links" style="margin:8px 0">
+      <button onclick="toggleVoice()">${voiceOn()?'Wyłącz dźwięk w tej karcie':'Włącz dźwięk w tej karcie'}</button>
+      <button onclick="alertAction('/api/alerts/test')">Test powiadomień</button>
+      <button onclick="alertAction('/api/alerts/check',{dryRun:false})">Sprawdź teraz</button>
+      <span class="meta">próg głosu: ${esc((ch.voice||{}).minSeverity||'warn')} · powtórka co ${esc(ALERTS.renotifySeconds)}s</span>
+    </div>
+    <div class="links" style="margin:8px 0">
+      ${badge(ch.voice||{},'głos (serwer)')}${badge(ch.desktop||{},'pulpit')}${badge(ch.email||{},'e-mail')}
+      <span class="meta">${esc((ch.voice||{}).via||'brak spd-say/espeak-ng')}</span>
+    </div>
+    <div class="links" style="margin:8px 0">
+      <input id="alert-email" type="email" placeholder="adres e-mail do alertów" value="${esc((ch.email||{}).to||'')}" style="min-width:280px">
+      <button onclick="saveAlertEmail()">Zapisz adres e-mail</button>
+      <span class="meta">${(ch.email&&ch.email.ready)?('wyśle na '+esc(ch.email.to||'')):esc((ch.email||{}).reason||'SMTP nie skonfigurowany')}</span>
+    </div>
+    <div class="meta">progi: swap ${esc(ALERTS.thresholds.swap_percent)}% · wolna RAM ${esc(ALERTS.thresholds.available_gib)} GiB · dysk ${esc(ALERTS.thresholds.disk_free_gib)} GiB · load ${esc(ALERTS.thresholds.load_per_cpu)}/CPU · PSI ${esc(ALERTS.thresholds.psi_memory_avg10)}%</div>
+    ${hist.length?`<div class="meta" style="margin-top:6px">ostatnie wysyłki: ${hist.map(h=>esc(h.at||'')+' ('+((h.channels||[]).map(c=>c.channel).join(','))+')').join(' · ')}</div>`:''}
+    </div></section>`;
+  return sec+cfg;}
+async function saveAlertEmail(){const el=document.getElementById('alert-email');const to=((el&&el.value)||'').trim();
+  try{const r=await fetch('/api/alerts/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({patch:{email:{enabled:!!to,to:to}}})});
+    const j=await r.json();if(!j.ok)alert(j.error||'nie zapisano');await loadAlerts();render()}catch(e){alert('błąd: '+e)}}
+
 async function load(force){if(PAUSED&&!force){document.getElementById('stamp').textContent='wstrzymane (⏸ Pauza)';return}
-  try{const r=await fetch('/api/state',{cache:'no-store'});state=await r.json();render();loadResources();loadChart()}
+  try{const r=await fetch('/api/state',{cache:'no-store'});state=await r.json();render();loadResources();loadChart();loadAlerts()}
   catch(e){document.getElementById('stamp').textContent='błąd: '+e}}
 const qEl=document.getElementById('q');let qTimer=null;
 qEl.addEventListener('input',e=>{q=e.target.value.trim().toLowerCase();
@@ -1609,13 +1704,31 @@ def sample_metrics(now: float | None = None) -> dict:
     }
 
 
+_NOTIFY_BUSY = False
+
+
+def _notify_tick() -> None:
+    """Evaluate triggers off the request path; one check at a time."""
+    global _NOTIFY_BUSY
+    if _NOTIFY_BUSY:
+        return
+    _NOTIFY_BUSY = True
+    try:
+        notify.check(cached("system", STATE_TTL, system_state))
+    except Exception:  # noqa: BLE001 - notification must never kill the sampler
+        pass
+    finally:
+        _NOTIFY_BUSY = False
+
+
 def _sampler_loop() -> None:
-    """Keep the last minute of samples; bounded, never blocks a request."""
+    """Keep the last three minutes of samples; also runs the alert triggers."""
     while True:
         try:
             _METRICS.append(sample_metrics())
         except Exception:  # noqa: BLE001 - a sampler must never kill the process
             pass
+        threading.Thread(target=_notify_tick, daemon=True).start()
         time.sleep(METRICS_INTERVAL_SECONDS)
 
 

@@ -54,6 +54,14 @@ def main(argv: list[str] | None = None) -> int:
     res_release.add_argument("--confirm", action="store_true", help="wymagane, żeby naprawdę zatrzymać")
     res_release.add_argument("--json", action="store_true")
 
+    alerts = sub.add_parser("alerts", help="alerty zasobów: show, check, test")
+    alerts_sub = alerts.add_subparsers(dest="alerts_command", required=True)
+    al_show = alerts_sub.add_parser("show", help="bieżące alerty, progi i kanały jako JSON")
+    al_show.add_argument("--json", action="store_true", help="JSON (domyślnie i tak JSON)")
+    al_check = alerts_sub.add_parser("check", help="oceń progi i wyślij powiadomienia")
+    al_check.add_argument("--dry-run", action="store_true", help="tylko oceń, nic nie wysyłaj")
+    alerts_sub.add_parser("test", help="wyślij powiadomienie testowe wszystkimi kanałami")
+
     uri = sub.add_parser("uri", help="wywołaj Action URI, np. uri://portalhub/resources/list")
     uri.add_argument("action_uri")
     uri.add_argument("--ids", default="")
@@ -103,6 +111,8 @@ def main(argv: list[str] | None = None) -> int:
         return _resources_release(
             [item for item in args.ids.split(",") if item], args.confirm, args.json
         )
+    if args.command == "alerts":
+        return _alerts(args)
     if args.command == "uri":
         return _uri(args.action_uri, [item for item in args.ids.split(",") if item], args.confirm, args.json)
     if args.command in {"status", "scan"}:
@@ -116,6 +126,24 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     parser.error("unknown command")
     return 2
+
+def _alerts(args) -> int:
+    from . import notify, server
+
+    if args.alerts_command == "show":
+        _print(notify.status(server.system_state()), True)
+        return 0
+    if args.alerts_command == "check":
+        result = notify.check(server.system_state(), dry_run=args.dry_run)
+        _print(result, True)
+        return 0 if not result["alerts"] else 3
+    alert = {"code": "test", "title": "Test powiadomienia PortalHub",
+             "detail": "wywołane z CLI", "severity": "bad",
+             "speech": "Test powiadomień PortalHub. Zasoby są w porządku."}
+    channels = notify.dispatch([alert], subject="PortalHub: test powiadomienia",
+                               intro="To jest test powiadomień o zasobach.")
+    _print({"ok": True, "channels": channels}, True)
+    return 0
 
 def _print(data, as_json: bool) -> None:
     print(json.dumps(data, ensure_ascii=False, indent=2))

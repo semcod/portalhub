@@ -262,7 +262,7 @@ def test_index_emits_every_dataset_section():
     for key in ("pui", "papi", "pctl"):
         assert "['%s'," % key in html, key
     assert "dsRender(key,title" in html
-    for key in ("vms", "prob", "svc", "sub", "timers", "top", "res", "found"):
+    for key in ("vms", "prob", "svc", "sub", "timers", "top", "res", "found", "notify"):
         assert "dsRender('%s'" % key in html, key
     for marker in ("dsMode(", "dsClose(", "dsRestore(", "dsFreeze(", 'class="mtab'):
         assert marker in html, marker
@@ -320,3 +320,19 @@ def test_chart_is_svg_and_status_badge_is_not_a_filled_pill():
     # a global .bad background painted the badge text invisible on its own fill
     assert not re.search(r"(^|[},])\.bad\{background", html)
     assert ".dot.bad{background:var(--bad)}" in html
+
+
+def test_page_signals_alerts_with_voice_and_email_controls():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    # browser-side voice (Web Speech + beep) works without any server dependency
+    for marker in ("speechSynthesis", "SpeechSynthesisUtterance", "AudioContext",
+                   "function checkVoice(", "function toggleVoice(", "function beep("):
+        assert marker in html, marker
+    # server-side channels are driven from the page too
+    for marker in ("/api/alerts/test", "/api/alerts/check", "/api/alerts/config",
+                   "Zapisz adres e-mail", "Włącz dźwięk w tej karcie",
+                   "alert-email"):
+        assert marker in html, marker
+    assert "ph.voice" in html  # the sound preference survives a reload

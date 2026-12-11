@@ -107,6 +107,46 @@ ekranu z lokalnego cache:
 Stan cache: `GET /api/thumbs` (`wellmanifest.portalhub/thumbs/v1`) → dla każdego
 URL `state` (`fresh`/`stale`/`missing`/`disabled`), `ageSeconds`, `ttlSeconds`.
 
+### Alerty zasobów: głos, pulpit, e-mail
+
+Gdy progi zasobów są przekroczone, PortalHub **mówi**, pokazuje powiadomienie
+desktopowe i (jeśli skonfigurowane) wysyła e-mail. Trigger jest liczony serwerowo
+co 10 s przez sampler, więc działa bez otwartej karty.
+
+Progi (domyślne, zmienialne w `~/.config/portalhub/notify.json`):
+
+| Kod | Warunek | Waga |
+| --- | --- | --- |
+| `swap-high` | swap ≥ 90 % | bad |
+| `mem-low` | wolna RAM < 2 GiB | bad |
+| `disk-low` | wolne < 10 GiB na `/` | bad |
+| `load-high` | load > 2 na CPU | warn |
+| `psi-memory` | PSI memory avg10 > 10 % | warn |
+
+Kanały:
+
+- **głos (serwer)** — `spd-say -w -l pl`, fallback `espeak-ng`; słychać na
+  głośnikach tej maszyny, także gdy nikt nie patrzy na stronę,
+- **pulpit** — `notify-send -u critical`,
+- **głos w karcie** — Web Speech API (`speechSynthesis`) + krótki sygnał
+  (WebAudio); wymaga kliknięcia „Włącz dźwięk w tej karcie” (polityka autoplay),
+  wybór trwa w `localStorage` (`ph.voice`); odzywa się **tylko przy nowym**
+  alercie, nie przy każdym odświeżeniu,
+- **e-mail** — SMTP (`smtplib`, STARTTLS/SSL) z konfiguracji
+  `~/.config/portalhub/notify.json` (0600) lub ze środowiska:
+  `PORTALHUB_ALERT_EMAIL` (adresat), `PORTALHUB_SMTP_HOST`, `PORTALHUB_SMTP_PORT`,
+  `PORTALHUB_SMTP_USER`, `PORTALHUB_SMTP_FROM`, `PORTALHUB_SMTP_PASSWORD`
+  (hasło trzymaj w env, nie w pliku).
+
+Zachowanie: nowy alert → natychmiast wszystkie kanały; nadal aktywny →
+przypomnienie po `renotifySeconds` (1800 s); ustąpienie → jedna wiadomość
+„wróciło do normy”. Powtórki są debounce’owane (`cooldownSeconds`, 300 s),
+stan w `~/.cache/portalhub/notify-state.json`.
+
+API: `GET /api/alerts` (progi, kanały, historia), `POST /api/alerts/check`
+(`{dryRun}`), `POST /api/alerts/test`, `POST /api/alerts/config`
+(`{patch:{email:{enabled,to,host,port,...}}}`). CLI: `portalhub alerts show|check|test`.
+
 ### Wykres zasobów: 10 s próbki, 3 min historii (SVG)
 
 Próbki CPU / RAM / swap / GPU lecą co **10 s** (okno **180 s**, maks. 60 próbek
