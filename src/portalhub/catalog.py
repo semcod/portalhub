@@ -130,7 +130,8 @@ def actions(category: str, owner: dict, *, container: str | None, has_url: bool)
     return found
 
 
-def build(portals: list[dict], owners: dict[int, dict] | None = None) -> dict:
+def build(portals: list[dict], owners: dict[int, dict] | None = None,
+          stopped: list[dict] | None = None) -> dict:
     """Deduplicated catalog: exactly one row per port, sorted by category."""
     owners = owners or {}
     rows: list[dict] = []
@@ -174,6 +175,12 @@ def build(portals: list[dict], owners: dict[int, dict] | None = None) -> dict:
             "actions": actions(category, owner, container=portal.get("container"),
                                has_url=bool(urls)),
         })
+    for container in stopped or []:
+        extra = stopped_row(container)
+        if extra is None or extra["port"] in seen:
+            continue
+        seen.add(extra["port"])
+        rows.append(extra)
     order = {name: index for index, name in enumerate(CATEGORY_IDS)}
     rows.sort(key=lambda row: (order.get(row["category"], 9), row["port"]))
     counts = {name: sum(1 for row in rows if row["category"] == name) for name in CATEGORY_IDS}
@@ -183,4 +190,37 @@ def build(portals: list[dict], owners: dict[int, dict] | None = None) -> dict:
         "categories": [{"id": ident, "label": label, "count": counts[ident]}
                        for ident, label in CATEGORIES],
         "rows": rows,
+    }
+
+
+def stopped_row(container: dict) -> dict | None:
+    """A stopped container keeps its place in the catalog, or it could never be started again."""
+    mappings = container.get("mappings") or []
+    port = mappings[0].get("host") if mappings else None
+    name = str(container.get("name") or "")
+    if not name or not port:
+        return None
+    return {
+        "id": "%s-stopped" % port,
+        "port": int(port),
+        "name": name,
+        "family": family(name),
+        "category": "service",
+        "categoryLabel": dict(CATEGORIES).get("service", "service"),
+        "kind": "svc",
+        "process": str(container.get("status") or "stopped"),
+        "container": name,
+        "owner": {"unit": None, "scope": None, "cgroup": None},
+        "unit": None,
+        "scope": None,
+        "cgroup": None,
+        "urls": [],
+        "url": "",
+        "probe": {},
+        "thumb": None,
+        "lan": False,
+        "scheme": None,
+        "web": False,
+        "stopped": True,
+        "actions": ["docker-start"],
     }

@@ -196,7 +196,18 @@ Strona jest zwykle otwierana jako `http://<lan-ip>:18880/`, więc bramki są dwi
 | Bramka | Kto przechodzi | Czego dotyczy |
 | --- | --- | --- |
 | `_local_client()` | loopback **i** prefiksy lokalne (`192.168.*`, `10.*`, `100.*`, `172.*`) lub token | miniatury (`/api/thumbs/capture`), alerty (`/api/alerts/test|check|config`) |
-| `_control_allowed()` | tylko loopback lub `X-Portalhub-Token` | akcje usług (`/api/services/action`), zwalnianie grup, `/api/portal/control`, boot/cron |
+| `_control_allowed()` | tylko loopback lub `X-Portalhub-Token` | jednostki **systemowe**, zwalnianie grup, `/api/portal/control`, boot/cron |
+
+Akcje usług są rozstrzygane **per wiersz**, nie jedną bramką:
+
+| Wiersz | Z sieci LAN | Z hosta / z tokenem |
+| --- | --- | --- |
+| kontener (`docker-start/stop/restart`) | ✅ | ✅ |
+| jednostka **user** (`restart/stop/start`) | ✅ | ✅ |
+| jednostka **system** | ⛔ `PORTALHUB-CONTROL-001` (przycisk pokazuje kłódkę) | ✅ (+ `PORTALHUB_SYSTEM_CONTROL=1`) |
+
+Przeglądarka pyta `GET /api/whoami` o swoje uprawnienia, więc zamiast gołego 403
+widzi zablokowany przycisk z wyjaśnieniem, a odmowa w API mówi wprost, czego brakuje.
 
 Czyli z telefonu w LAN obejrzysz podglądy i wyślesz test powiadomienia, ale **nie
 zatrzymasz usługi** — to zostaje na hoście (albo wymaga tokenu / `PORTALHUB_CONTROL=any`).
@@ -340,7 +351,10 @@ port** (`wellmanifest.portalhub/catalog/v1`), z kategorią i rodzinnym produktem
   `PORTALHUB_SYSTEM_CONTROL=1`, a endpoint jest za bramką loopback/token,
 - licznik w nagłówku mówi prawdę: `N usług · M web · K problemów (X 4xx/5xx, Y brak odpowiedzi)`
   — porty TCP bez HTTP (VNC, TUI, ssh) **nie** są liczone jako „brak odpowiedzi”,
-- adresy w kolumnie „Otwórz” są zwinięte do `localhost +N` (jeden wpis zamiast pięciu).
+- adresy w kolumnie „Otwórz” są zwinięte do `localhost +N` (jeden wpis zamiast pięciu),
+- **zatrzymany kontener zostaje w katalogu** (status `zatrzymany`, akcja `▷ docker`,
+  port z `docker inspect`), bo inaczej nie dałoby się go ponownie uruchomić —
+  katalog nie jest już jednokierunkowy.
 
 API: `GET /api/services`, `POST /api/services/action {port,action,confirm}` —
 oba opisane w `GET /api/openapi` (OpenAPI 3.0.3, 10 ścieżek, unikalne `operationId`).

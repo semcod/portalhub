@@ -151,3 +151,53 @@ def test_openapi_documents_the_current_surface():
     # every documented operation id is unique, so a consumer can bind it once
     ids = [list(item.values())[0]["operationId"] for item in paths.values()]
     assert len(ids) == len(set(ids))
+
+
+def test_lan_browser_may_act_on_user_units_and_containers_but_not_system_units():
+    """A preview opened as http://<lan-ip>:18880/ must still be able to stop a service."""
+    user_scope = {"unit": "portalhub.service", "scope": "user", "cgroup": "/app.slice/portalhub.service"}
+    row = server.service_catalog()["rows"]
+    user_row = next((r for r in row if r.get("scope") == "user" and r.get("unit")), None)
+    system_row = next((r for r in row if r.get("scope") == "system" and r.get("unit")), None)
+
+    # a plain refusal for a non-local client still carries the control code
+    denied = server.service_action(1, "open", confirm=False, local_client=False, loopback=False)
+    assert denied["code"] == "PORTALHUB-CONTROL-001"
+
+    if system_row is not None:
+        blocked = server.service_action(system_row["port"], "restart", confirm=True,
+                                        local_client=True, loopback=False)
+        assert blocked["code"] == "PORTALHUB-CONTROL-001"
+        assert "loopback" in blocked["error"] or "hosta" in blocked["error"]
+
+    if user_row is not None:
+        # the gate must not reject before the catalog is consulted
+        answer = server.service_action(user_row["port"], "open", confirm=False,
+                                       local_client=True, loopback=False)
+        assert answer.get("code") != "PORTALHUB-CONTROL-001"
+
+
+def test_stopped_container_stays_in_the_catalog_so_it_can_be_started_again():
+    built = catalog.build([], {}, stopped=[
+        {"name": "artifact-viewer", "status": "Exited (143) 2 minutes ago", "state": "exited",
+         "running": False, "mappings": [{"host": 8088, "target": "80"}]},
+        {"name": "no-ports", "status": "Exited (0)", "state": "exited",
+         "running": False, "mappings": []},
+    ])
+    assert built["count"] == 1  # a container without a published port cannot be addressed
+    row = built["rows"][0]
+    assert row["port"] == 8088
+    assert row["stopped"] is True
+    assert row["actions"] == ["docker-start"]
+    assert row["web"] is False
+    assert "artifact" in row["family"] or row["family"] == "artifact"
+
+
+def test_stopped_row_never_shadows_a_listening_port():
+    listening = _portal(8088, "artifact-viewer", kind="ui", status=200)
+    built = catalog.build([listening], {}, stopped=[
+        {"name": "artifact-viewer", "status": "Exited", "state": "exited", "running": False,
+         "mappings": [{"host": 8088, "target": "80"}]}])
+    assert built["count"] == 1
+    assert built["rows"][0].get("stopped") is not True
+    assert "docker-start" not in built["rows"][0]["actions"]

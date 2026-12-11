@@ -471,6 +471,54 @@ def docker_ports() -> tuple[dict[int, dict], list[dict]]:
     return by_port, containers
 
 
+def docker_containers_all() -> list[dict]:
+    """Every container, running or not: a stopped one must stay startable."""
+    out = run(["docker", "ps", "-a", "--format",
+               "{{.Names}}\t{{.Ports}}\t{{.Status}}\t{{.State}}"], 5.0)
+    rows = []
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 4:
+            continue
+        name, ports, status, state = parts[0], parts[1], parts[2], parts[3]
+        mappings = []
+        for token in ports.split(","):
+            token = token.strip()
+            if "->" not in token:
+                continue
+            left, right = token.split("->", 1)
+            host_port = left.rsplit(":", 1)[-1]
+            if host_port.isdigit():
+                mappings.append({"host": int(host_port), "target": right.split("/")[0]})
+        rows.append({"name": name, "status": status, "state": state,
+                     "running": state == "running", "mappings": mappings})
+    # a stopped container publishes no ports in `docker ps`, so ask the config once
+    pending = [row["name"] for row in rows if not row["running"] and not row["mappings"]]
+    if pending:
+        raw = run(["docker", "inspect", "--format",
+                   "{{.Name}}\t{{json .HostConfig.PortBindings}}"] + pending[:40], 8.0)
+        bindings: dict[str, list[dict]] = {}
+        for line in raw.splitlines():
+            if "\t" not in line:
+                continue
+            name, payload = line.split("\t", 1)
+            try:
+                spec = json.loads(payload or "{}")
+            except ValueError:
+                continue
+            found = []
+            for target, hosts in (spec or {}).items():
+                for host in hosts or []:
+                    port = str(host.get("HostPort") or "")
+                    if port.isdigit():
+                        found.append({"host": int(port), "target": target.split("/")[0]})
+            bindings[name.lstrip("/")] = found
+        for row in rows:
+            if not row["running"] and not row["mappings"]:
+                row["mappings"] = bindings.get(row["name"], [])
+    return rows
+
+
 def host_entries() -> dict[str, list[str]]:
     entries: dict[str, list[str]] = {}
     try:
@@ -798,14 +846,26 @@ def service_catalog() -> dict:
     except Exception:  # noqa: BLE001 - ss can fail; the catalog still works
         pids = {}
     owners = {port: catalog.owner_for_pid(pid) for port, pid in pids.items() if pid}
-    return catalog.build(rows, owners)
+    try:
+        stopped = [item for item in docker_containers_all() if not item["running"]]
+    except Exception:  # noqa: BLE001 - docker may be absent
+        stopped = []
+    return catalog.build(rows, owners, stopped)
 
 
 SERVICE_ACTIONS = {"open", "restart", "stop", "start", "docker-restart", "docker-stop", "docker-start", "locate"}
 
 
-def service_action(port: int, action: str, *, confirm: bool) -> dict:
-    """Run one action the catalog offers for a port. Nothing implicit, nothing silent."""
+def service_action(port: int, action: str, *, confirm: bool,
+                   local_client: bool = True, loopback: bool = True) -> dict:
+    """Run one action the catalog offers for a port. Nothing implicit, nothing silent.
+
+    A browser on the LAN may restart or stop its own user-scope units and
+    containers, because that is the point of the page. A **system** unit keeps
+    the stricter gate (loopback or token, plus PORTALHUB_SYSTEM_CONTROL=1).
+    """
+    if not local_client and not loopback:
+        return {"ok": False, "code": "PORTALHUB-CONTROL-001", "error": "control denied (local network or token required)"}
     if action not in SERVICE_ACTIONS:
         return {"ok": False, "code": "PORTALHUB-CATALOG-001", "error": "action %r nie jest dozwolona" % action}
     data = service_catalog()
@@ -825,6 +885,10 @@ def service_action(port: int, action: str, *, confirm: bool) -> dict:
                 "label": (match or {}).get("label"), "row": row}
     if not confirm:
         return {"ok": False, "code": "PORTALHUB-CATALOG-001", "error": "confirm=true jest wymagane"}
+    if row.get("scope") == "system" and not loopback:
+        return {"ok": False, "code": "PORTALHUB-CONTROL-001",
+                "error": "jednostka systemowa wymaga hosta (loopback) lub tokenu",
+                "scope": "system"}
     if action.startswith("docker-"):
         container = row.get("container")
         if not container:
@@ -1152,6 +1216,19 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send(200, "application/json", json.dumps(payload, ensure_ascii=False))
             return
+        if self.path.startswith("/api/whoami"):
+            loopback = self._control_allowed()
+            local = self._local_client()
+            self._send(200, "application/json", json.dumps({
+                "schema": "wellmanifest.portalhub/caller/v1",
+                "client": self.client_address[0],
+                "loopback": loopback,
+                "localNetwork": local,
+                "canUserActions": local,
+                "canSystemActions": loopback,
+                "tokenSet": bool(os.environ.get("PORTALHUB_TOKEN")),
+            }, ensure_ascii=False))
+            return
         if self.path.startswith("/api/services"):
             self._send(200, "application/json",
                        json.dumps(service_catalog(), ensure_ascii=False))
@@ -1240,19 +1317,19 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200 if result.get("decision") == "allow" else 400, "application/json", json.dumps(result, ensure_ascii=False))
             return
         if self.path.startswith("/api/services/action"):
-            if not self._control_allowed():
-                self._send(403, "application/json", json.dumps({"ok": False, "error": "control denied"}))
-                return
+            token_ok = self._control_allowed()          # loopback or a valid token
+            local_ok = self._local_client()             # loopback or any local-network prefix
             try:
                 port = int(payload.get("port"))
             except (TypeError, ValueError):
                 self._send(400, "application/json", json.dumps({"ok": False, "error": "port required"}))
                 return
             result = service_action(port, str(payload.get("action") or ""),
-                                    confirm=bool(payload.get("confirm")))
+                                    confirm=bool(payload.get("confirm")),
+                                    local_client=local_ok, loopback=token_ok)
             body = {k: v for k, v in result.items() if k != "row"}
-            self._send(200 if result.get("ok") else 400, "application/json",
-                       json.dumps(body, ensure_ascii=False))
+            status = 200 if result.get("ok") else (403 if result.get("code") == "PORTALHUB-CONTROL-001" else 400)
+            self._send(status, "application/json", json.dumps(body, ensure_ascii=False))
             return
         if self.path.startswith("/api/alerts/config"):
             if not self._local_client():
@@ -1592,7 +1669,8 @@ function render(){
   const CATDOT={gui:'ok',tui:'warn',api:'',ctl:'ok',service:'',raw:'idle'};
   const catCell=r=>`<span class="dot ${CATDOT[r.category]||''}" title="${esc(r.categoryLabel)}"></span> ${esc(r.categoryLabel)}`;
   const svcIsWeb=r=>r.web!==false;
-  const svcButton=(r,a)=>{const label={restart:'↻ restart',stop:'■ stop',start:'▷ start','docker-restart':'↻ docker','docker-stop':'■ docker',locate:'⛶ grupa'}[a]||a;
+  const svcButton=(r,a)=>{const label={restart:'↻ restart',stop:'■ stop',start:'▷ start','docker-restart':'↻ docker','docker-stop':'■ docker','docker-start':'▷ docker',locate:'⛶ grupa'}[a]||a;
+    if(!canAct(r,a))return `<button class="vmbtn" disabled title="jednostka systemowa: uruchom z hosta 127.0.0.1:18880 lub ustaw PORTALHUB_TOKEN">⛨ ${label}</button>`;
     return `<button class="vmbtn" title="${esc(a)}${r.unit?' ('+r.unit+')':''}" onclick="svcAction(${r.port},'${a}')">${label}</button>`};
   const svcAcciones=r=>(r.actions||[]).filter(a=>a!=='open').map(a=>svcButton(r,a)).join(' ')||'<span class="meta">brak</span>';
   const svcCols=[
@@ -1600,6 +1678,7 @@ function render(){
     {key:'name',label:'Usługa',html:r=>`<b>${esc(r.name)}</b><div class="meta">rodzina: ${esc(r.family)}${r.unit?' · '+esc(r.unit):''}${r.cgroup&&!r.unit?' · '+esc(r.cgroup.split('/').pop()):''}</div>`},
     {key:'port',label:'Port'},
     {key:'state',label:'Status',html:r=>{const pr=r.probe||{};
+      if(r.stopped)return `<span class="dot bad" title="kontener zatrzymany — port nie nasłuchuje"></span> zatrzymany<div class="meta">${esc(r.process||'')}</div>`;
       if(!svcIsWeb(r))return `<span class="dot idle" title="port TCP nasłuchuje — HTTP nie jest tu oczekiwany"></span> TCP<div class="meta">${esc(r.process||r.container||'')}</div>`;
       return `${stateCell({dot:dot(pr),state:pr.status?('HTTP '+pr.status):(pr.error||'brak HTTP')})}<div class="meta">${esc(pr.title||'')}</div>`}},
     {key:'proc',label:'Proces / kontener',html:r=>esc(r.container||r.process||'—')},
@@ -1687,6 +1766,9 @@ function render(){
   mount('meta',`<div class="meta" style="margin-top:10px">${ur}${q?` · filtr aktywny: sekcje bez trafień są ukryte`:''}</div>`);
   document.getElementById('stamp').textContent='akt. '+state.generated_at;
 }
+let CAPS={loopback:true,localNetwork:true,canUserActions:true,canSystemActions:true};
+async function loadCaps(){try{const r=await fetch('/api/whoami',{cache:'no-store'});if(r.ok)CAPS=await r.json()}catch(e){}}
+const canAct=(r,a)=>!(r&&r.scope==='system'&&!CAPS.canSystemActions&&a!=='docker-restart'&&a!=='docker-stop'&&a!=='locate');
 let ALERTS=null;
 async function loadAlerts(){try{const r=await fetch('/api/alerts',{cache:'no-store'});ALERTS=await r.json()}catch(e){ALERTS=null}checkVoice()}
 const VOICESET=new Set();
@@ -1754,7 +1836,7 @@ async function load(force){if((PAUSED||!VISIBLE)&&!force){
   const st=document.getElementById('stamp');
   if(st)st.textContent=PAUSED?'wstrzymane (❚❚ Pauza)':'karta w tle — odświeżanie wstrzymane';
   return}
-  try{const r=await fetch('/api/state',{cache:'no-store'});state=await r.json();render();loadResources();loadChart();loadAlerts()}
+  try{const r=await fetch('/api/state',{cache:'no-store'});state=await r.json();render();loadResources();loadChart();loadAlerts();loadCaps()}
   catch(e){document.getElementById('stamp').textContent='błąd: '+e}}
 const qEl=document.getElementById('q');let qTimer=null;
 qEl.addEventListener('input',e=>{q=e.target.value.trim().toLowerCase();trace('search',q||'(puste)');
@@ -1800,7 +1882,11 @@ async function svcAction(port,action){trace('svc:'+action,String(port));const na
     const j=await r.json();
     if(action==='open'&&j.url){window.open(j.url,'_blank','noreferrer');return}
     if(action==='locate'){if(j.ok){openResourcesGroup(j.group)}else{alert(j.error||'nie znaleziono grupy')}return}
-    alert((j.ok?'ok: ':'błąd: ')+(j.error||j.unit||j.container||'')+(j.receipt&&j.receipt.stderr?'\n'+j.receipt.stderr.slice(0,300):''));
+    if(!j.ok){const hint=(j.code==='PORTALHUB-CONTROL-001')
+      ?'\n\nTa akcja wymaga hosta: otwórz http://127.0.0.1:18880/ albo ustaw PORTALHUB_TOKEN i podaj go w nagłówku X-Portalhub-Token.'
+      :'';
+      alert((j.code?j.code+': ':'błąd: ')+(j.error||'odmowa')+hint)}
+    else alert('ok: '+(j.unit||j.container||j.action||''));
     await load()
   }catch(e){alert('błąd: '+e)}}
 function openResourcesGroup(id){if(!id)return;const el=document.getElementById('ds-res');if(!el)return;
@@ -1825,8 +1911,8 @@ const thumbKnown=r=>{const t=THUMBS[r.thumb.url]||{};return t.state==='fresh'||t
 let LBKEY='';
 function fmtAge(s){if(s==null)return '';const m=Math.round(s/60);if(s<90)return 'teraz';if(m<60)return m+' min temu';const h=Math.round(m/60);return h+' godz temu'}
 const icon=(name,cls)=>`<svg class="ic ${cls||''}" viewBox="0 0 16 16" aria-hidden="true"><use href="#i-${name}"/></svg>`;
-const SVC_ICON={open:'open',restart:'restart',stop:'stop',start:'start','docker-restart':'docker','docker-stop':'docker',locate:'locate'};
-const SVC_LABEL={open:'otwórz stronę',restart:'restart jednostki',stop:'zatrzymaj jednostkę',start:'uruchom jednostkę','docker-restart':'restart kontenera','docker-stop':'zatrzymaj kontener',locate:'pokaż grupę zasobów'};
+const SVC_ICON={open:'open',restart:'restart',stop:'stop',start:'start','docker-restart':'docker','docker-stop':'docker','docker-start':'start',locate:'locate'};
+const SVC_LABEL={open:'otwórz stronę',restart:'restart jednostki',stop:'zatrzymaj jednostkę',start:'uruchom jednostkę','docker-restart':'restart kontenera','docker-stop':'zatrzymaj kontener','docker-start':'uruchom kontener',locate:'pokaż grupę zasobów'};
 function lbRank(p){const t=THUMBS[(p.thumb||{}).url]||{};const st=t.state||'missing';return st==='fresh'?0:(st==='stale'?1:2)}
 function galleryItems(){const items=((state&&state.services&&state.services.rows)||[]).filter(p=>p.thumb&&p.thumb.key);
   items.sort((a,b)=>lbRank(a)-lbRank(b)||String(a.name).localeCompare(String(b.name),'pl'));
@@ -1848,7 +1934,9 @@ function lbLine(p){const pr=p.probe||{};
   return bits.filter(Boolean).join(' ');}
 function lbBar(p){const acts=(p.actions||[]).filter(a=>a!=='open');
   const can=lbSelectable(p);const sel=lbSelected(p.port);
-  const buttons=acts.map(a=>`<button class="lbb" aria-label="${esc(SVC_LABEL[a]||a)}" title="${esc(SVC_LABEL[a]||a)}" onclick="svcAction(${p.port},'${a}')">${icon(SVC_ICON[a]||'shield')}<span>${esc(a.replace('docker-',''))}</span></button>`).join('');
+  const buttons=acts.map(a=>canAct(p,a)
+    ?`<button class="lbb" aria-label="${esc(SVC_LABEL[a]||a)}" title="${esc(SVC_LABEL[a]||a)}" onclick="svcAction(${p.port},'${a}')">${icon(SVC_ICON[a]||'shield')}<span>${esc(a.replace('docker-',''))}</span></button>`
+    :`<button class="lbb" disabled title="jednostka systemowa: tylko z hosta (127.0.0.1:18880) lub z tokenem">${icon('lock')}<span>${esc(a)}</span></button>`).join('');
   const open=p.url?`<a class="lbb" aria-label="otwórz stronę" title="otwórz stronę" href="${esc(p.url)}" target="_blank" rel="noreferrer">${icon('open')}</a>`:'';
   return `<div class="lb-bar"><span class="lb-name" title="${esc(p.name)}${p.family?' · rodzina: '+esc(p.family):''}">${icon('shield')}<b>${esc(p.name)}</b></span>
     <span class="lb-acts">${open}${buttons}

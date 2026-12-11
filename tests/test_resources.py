@@ -487,3 +487,15 @@ def test_polling_stops_while_the_tab_is_hidden():
     assert "VISIBLE=!document.hidden" in html
     assert "karta w tle — odświeżanie wstrzymane" in html
     assert "if((PAUSED||!VISIBLE)&&!force)" in html
+
+
+def test_page_knows_what_the_browser_may_do():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    assert "async function loadCaps()" in html and "'/api/whoami'" in html
+    assert "const canAct=(r,a)=>" in html
+    # a system unit is shown locked instead of failing with a bare 403
+    assert "jednostka systemowa: uruchom z hosta 127.0.0.1:18880 lub ustaw PORTALHUB_TOKEN" in html
+    assert "PORTALHUB-CONTROL-001" in html  # the denial explains itself
+    assert "X-Portalhub-Token" in html
