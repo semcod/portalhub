@@ -157,7 +157,8 @@ Kanały:
 
 Zachowanie: nowy alert → natychmiast wszystkie kanały; nadal aktywny →
 przypomnienie po `renotifySeconds` (1800 s); ustąpienie → jedna wiadomość
-„wróciło do normy”. Powtórki są debounce’owane (`cooldownSeconds`, 300 s),
+„wróciło do normy”. Wysyłka biegnie **poza blokadą stanu** (SMTP/audio nie
+trzymają `_LOCK`), a każda dostawa trafia do historii raz — jako wpis, nie klucze. Powtórki są debounce’owane (`cooldownSeconds`, 300 s),
 stan w `~/.cache/portalhub/notify-state.json`.
 
 API: `GET /api/alerts` (progi, kanały, historia), `POST /api/alerts/check`
