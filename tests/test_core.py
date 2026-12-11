@@ -59,7 +59,7 @@ def test_menu_state_shape(monkeypatch):
     monkeypatch.setattr(server, "system_state", lambda: {"load": {"load1": 1.0}, "memory": {"used_percent": 10.0}, "disk": {"free_gib": 20.0}})
     monkeypatch.setattr(server, "vms_snapshot", lambda max_age=10.0: {"items": [{"id": "docker:a"}], "resources": {"pressure": "low"}, "error": None, "stale": False, "age_seconds": 0.0})
     payload = server.menu_state()
-    assert payload["schema"] == "portalhub.menu/v1"
+    assert payload["schema"] == "wellmanifest.portal/menu/v1"
     assert [p["name"] for p in payload["portals"]] == ["Demo UI"]
     assert payload["vms"]["count"] == 1
     assert payload["health"]["load1"] == 1.0
@@ -107,3 +107,21 @@ def test_portalmenu_asset_is_packaged():
 def test_integrations_page_mentions_hub_asset():
     from portalhub.integrations_page import INTEGRATIONS_HTML
     assert "/portalmenu.js" in INTEGRATIONS_HTML and "data-portalmenu-hub" in INTEGRATIONS_HTML
+
+
+def test_portal_control_requires_standard_fields():
+    from portalhub.server import portal_control
+    base = {"schema": "wellmanifest.portal/control/v1", "target": {"kind": "unit", "id": "x.service"}, "action": "restart"}
+    assert portal_control(base)["decision"] == "deny"
+    missing_grant = {**base, "confirmation": "explicit"}
+    assert portal_control(missing_grant)["decision"] == "deny"
+    assert portal_control({**base, "confirmation": "explicit", "grant": "capability://portal/control/v1"})["code"] in {None, "PORTAL-CONTROL-001"}
+
+
+def test_portal_report_shape(monkeypatch):
+    server._cache.clear()
+    monkeypatch.setattr(server, "menu_state", lambda: {"portals": [{"name": "x"}], "vms": {"count": 1, "stale": False}})
+    report = server.portal_report()
+    assert report["schema"] == "wellmanifest.portal/report/v1"
+    assert set(["observations", "proposals", "grants", "executions", "receipts"]).issubset(report)
+    assert "conformance" in report

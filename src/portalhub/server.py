@@ -616,7 +616,7 @@ def menu_state() -> dict:
             "title": probe.get("title", ""),
         })
     return {
-        "schema": "portalhub.menu/v1",
+        "schema": "wellmanifest.portal/menu/v1",
         "generated_at": time.strftime("%H:%M:%S"),
         "host": {"name": socket.gethostname(), "ips": primary_ips()},
         "health": {
@@ -629,7 +629,64 @@ def menu_state() -> dict:
             "count": len(vms.get("items") or []),
             "pressure": (vms.get("resources") or {}).get("pressure"),
             "error": vms.get("error"),
+            "stale": vms.get("stale"),
+            "ageSeconds": vms.get("age_seconds"),
         },
+    }
+
+
+def portal_control(payload: dict) -> dict:
+    """Standard control adapter: wrap target/action in wellmanifest.portal/control/v1."""
+    def deny(code: str, reason: str) -> dict:
+        return {"schema": "wellmanifest.portal/control/v1", "decision": "deny",
+                "code": code, "reason": reason, "receipt": None}
+
+    if payload.get("schema") != "wellmanifest.portal/control/v1":
+        return deny("PORTAL-SCHEMA-001", "schema must be wellmanifest.portal/control/v1")
+    target = payload.get("target") or {}
+    kind, target_id = str(target.get("kind") or ""), str(target.get("id") or "")
+    scope = str(target.get("scope") or "user")
+    action = str(payload.get("action") or "")
+    if kind not in {"vm", "unit", "cron"} or not target_id or not action:
+        return deny("PORTAL-CONTROL-001", "target.kind/id and action are required")
+    if payload.get("confirmation") != "explicit":
+        return deny("PORTAL-CONTROL-001", "confirmation must be explicit")
+    if payload.get("grant") != "capability://portal/control/v1":
+        return deny("PORTAL-CONTROL-001", "capability://portal/control/v1 grant required")
+    if kind in {"unit", "cron"} and scope == "system" and os.environ.get("PORTALHUB_SYSTEM_CONTROL", "0") != "1":
+        return deny("PORTAL-CONTROL-001", "system control disabled (PORTALHUB_SYSTEM_CONTROL=1)")
+    if kind == "vm":
+        result = willmux.control_vm(target_id, action)
+        _invalidate_vms()
+    elif kind == "unit":
+        result = bootcron.boot_action(scope, target_id, action)
+    else:
+        details = payload.get("details") or {}
+        result = bootcron.cron_action(scope, action, index=details.get("index"), line=details.get("line"))
+    decision = "allow" if result.get("ok") else "deny"
+    code = None if result.get("ok") else "PORTAL-CONTROL-001"
+    return {"schema": "wellmanifest.portal/control/v1", "decision": decision,
+            "code": code, "reason": result.get("error"), "receipt": result,
+            "target": {"kind": kind, "id": target_id, "scope": scope}}
+
+
+def portal_report() -> dict:
+    """Pilot report projection for wellmanifest/report and the portal standard."""
+    menu = menu_state()
+    vms = menu.get("vms") or {}
+    return {
+        "schema": "wellmanifest.portal/report/v1",
+        "reportId": f"portal-{int(time.time())}",
+        "scope": "repository",
+        "generatedAt": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "observations": [{"kind": "menu", "portals": len(menu.get("portals") or []),
+                          "vms": vms.get("count"), "vmsStale": vms.get("stale")}],
+        "proposals": [], "grants": [], "executions": [], "receipts": [],
+        "conformance": {"deviations": [
+            "legacy endpoints /api/menu, /api/vms/action, /api/boot/action remain for compatibility",
+            "adapter requires capability://portal/control/v1 although the schema marks grant optional",
+            "control request and decision share one schema",
+        ]},
     }
 
 
@@ -649,6 +706,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path.startswith("/integrations"):
             self._send(200, "text/html; charset=utf-8", INTEGRATIONS_HTML)
+            return
+        if self.path.startswith("/api/portal/report"):
+            self._send(200, "application/json", json.dumps(portal_report(), ensure_ascii=False))
+            return
+        if self.path.startswith("/api/portal/menu"):
+            self._send(200, "application/json", json.dumps(menu_state(), ensure_ascii=False), cors=True)
             return
         if self.path.startswith("/api/boot"):
             self._send(200, "application/json", json.dumps(bootcron.snapshot(), ensure_ascii=False))
@@ -694,6 +757,13 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(raw or b"{}")
         except ValueError:
             self._send(400, "application/json", json.dumps({"ok": False, "error": "invalid json"}))
+            return
+        if self.path.startswith("/api/portal/control"):
+            if not self._control_allowed():
+                self._send(403, "application/json", json.dumps({"schema": "wellmanifest.portal/control/v1", "decision": "deny", "code": "PORTAL-CONTROL-001", "reason": "control denied (loopback or token required)"}))
+                return
+            result = portal_control(payload)
+            self._send(200 if result.get("decision") == "allow" else 400, "application/json", json.dumps(result, ensure_ascii=False))
             return
         if self.path.startswith("/api/boot/action"):
             if not self._control_allowed():

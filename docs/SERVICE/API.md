@@ -25,11 +25,14 @@ The API exposes a read-only view of local portals, subdomains, host health and w
 <!-- docs:section details -->
 ## Zakres i rozwiązanie
 
-- `GET /api/menu` — compact CORS-enabled payload from a background VMs snapshot (`vms.stale`, `vms.age_seconds`); never blocks on willmux latency (`Access-Control-Allow-Origin: *`): `portahub.menu/v1` with portals (`name`, `kind`, `port`, `urls`, `status`, `title`), `vms.count`, VM pressure and host health. This is the contract consumed by `portalmenu` from any origin.
+- `GET /api/menu` — compact CORS-enabled payload from a background VMs snapshot (`vms.stale`, `vms.age_seconds`); never blocks on willmux latency (`Access-Control-Allow-Origin: *`): `wellmanifest.portal/menu/v1` with portals (`name`, `kind`, `port`, `urls`, `status`, `title`), `vms.count`, VM pressure and host health. This is the contract consumed by `portalmenu` from any origin.
 - `GET /api/state` — full read-only snapshot: portals, subdomains, containers, system, VMs. No CORS by design.
 - `POST /api/vms/action` — `{"id": "docker:name", "action": "freeze"}` proxied to willmux `/api/vms/{id}/action`; only actions reported by willmux are accepted (fail closed); denied unless the caller is loopback or `PORTALHUB_TOKEN` matches `X-Portahub-Token`.
 - `POST /api/system/action` — `{"unit": "...", "action": "start|stop|restart"}`; disabled until `PORTALHUB_UNITS` names the allowed user units and the same control gate passes.
 - `GET /api/boot` — boot-enabled user/system units and cron inventory; `POST /api/boot/action` and `/api/cron/action` are loopback/token gated, need `confirm`, and system scope needs `PORTALHUB_SYSTEM_CONTROL=1`. Cron edits are limited to the user crontab and `/etc/cron.d/portalhub-managed`; backups go to `~/.local/state/portalhub/backups/`.
+- `GET /api/portal/menu` — standard `wellmanifest.portal/menu/v1` (CORS read-only); `/api/menu` remains as compatibility alias.
+- `POST /api/portal/control` — standard `wellmanifest.portal/control/v1` request (`target{kind,id,scope?}`, `action`, `details?`, `confirmation:"explicit"`, `grant`), decision+receipt; denies with `PORTAL-*` codes.
+- `GET /api/portal/report` — `wellmanifest.portal/report/v1` projection with `conformance` deviations.
 - `GET /healthz` — liveness. `GET /` — dashboard.
 
 Environment: `PORTALHUB_PORT`, `PORTALHUB_BIND`, `PORTALHUB_WILLMUX`, `PORTALHUB_CONTROL`, `PORTALHUB_TOKEN`, `PORTALHUB_UNITS`.
