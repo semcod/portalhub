@@ -213,6 +213,27 @@ Zachowanie przy aktywnym filtrze:
   kilka osobnych tabel,
 - `Esc` czyści filtr, `/` ustawia fokus w polu szukania.
 
+### Linki do widoku (deep links)
+
+Filtry są zapisane w adresie, więc widok można dodać do zakładek i wysłać komuś:
+
+```
+/?q=nlp2dsl                 # globalne szukanie
+/?cat=gui                   # tylko kategoria gui (tui|api|ctl|service|raw|problems)
+/?cat=problems              # tylko wiersze z problemem (4xx/5xx albo brak odpowiedzi)
+/?q=connect&cat=api&group=family
+```
+
+`readUrl()` stosuje je przy starcie, `syncUrl()` (`history.replaceState`) aktualizuje
+adres przy każdej zmianie filtra, trybu i grupowania — bez przeładowania strony.
+
+W katalogu jest też chip **`tylko problemy`** z licznikiem, żeby jednym kliknięciem
+zobaczyć wyłącznie usługi, które nie odpowiadają.
+
+Gdy karta jest w tle, odpytywanie `/api/state` jest wstrzymane
+(`visibilitychange` → stopka „karta w tle — odświeżanie wstrzymane”), a po powrocie
+odświeża się natychmiast.
+
 ### Niezależne odświeżanie sekcji (bez migotania)
 
 Strona nie jest już przebudowywana w całości co 10 s. Każda sekcja ma własny

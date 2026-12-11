@@ -423,3 +423,34 @@ def test_text_input_style_does_not_stretch_checkboxes():
     assert "input[type=checkbox],input[type=radio]{width:15px" in html
     # the old blanket rule would make every checkbox 240 px wide
     assert "min-width:240px}" in html and "\ninput{background:#0f1620" not in html
+
+
+def test_catalog_can_show_only_problem_rows():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    assert "{id:'problems',label:'tylko problemy'" in html
+    assert "const svcProblem=r=>['warn','bad'].includes(dot(r.probe||{}))" in html
+    assert "svcSel==='problems'?svcProblem(r)" in html
+
+
+def test_filters_are_deep_linkable():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    assert "function readUrl()" in html and "function syncUrl()" in html
+    assert "put('q',q);put('cat'" in html
+    assert "u.searchParams.set(k,v)" in html
+    # read on boot, write on every filter change
+    assert "readUrl();\n" in html
+    assert "dsSave();LAST[key]=null;syncUrl();render()" in html
+
+
+def test_polling_stops_while_the_tab_is_hidden():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    assert "document.addEventListener('visibilitychange'" in html
+    assert "VISIBLE=!document.hidden" in html
+    assert "karta w tle — odświeżanie wstrzymane" in html
+    assert "if((PAUSED||!VISIBLE)&&!force)" in html

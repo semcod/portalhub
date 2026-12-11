@@ -1581,17 +1581,19 @@ function render(){
   const svcAll=(state.services&&state.services.rows)||[];
   const svcCats=(state.services&&state.services.categories)||[];
   const svcSel=(DS.svc&&DS.svc.cat)||'';
+  const svcProblem=r=>['warn','bad'].includes(dot(r.probe||{}));
   const svcGroup=(DS.svc&&DS.svc.group)||'category';
   const svcCatOrder={};svcCats.forEach((c,i)=>svcCatOrder[c.id]=i);
   const STATUS_RANK={bad:0,warn:1,idle:2,ok:3};
   const svcRank=r=>svcGroup==='family'?(r.family||'?')
     :(svcGroup==='status'?String(STATUS_RANK[dot(r.probe||{})]??9):String(svcCatOrder[r.category]??9));
-  const svcRows=svcAll.filter(r=>(!svcSel||r.category===svcSel)&&hit(r.name,r.family,r.port,r.process||'',r.container||'',r.categoryLabel,r.unit||''))
+  const svcRows=svcAll.filter(r=>(!svcSel||(svcSel==='problems'?svcProblem(r):r.category===svcSel))&&hit(r.name,r.family,r.port,r.process||'',r.container||'',r.categoryLabel,r.unit||''))
     .slice().sort((a,b)=>String(svcRank(a)).localeCompare(String(svcRank(b)),'pl')||a.port-b.port);
   const svcWeb=svcRows.filter(svcIsWeb);
   const svcBad=svcWeb.filter(r=>dot(r.probe||{})==='bad').length;
   const svcWarn=svcWeb.filter(r=>dot(r.probe||{})==='warn').length;
-  const svcChips=[{id:'',label:'Wszystkie',count:svcAll.length}].concat(svcCats)
+  const svcChips=[{id:'',label:'Wszystkie',count:svcAll.length},
+    {id:'problems',label:'tylko problemy',count:svcAll.filter(svcProblem).length}].concat(svcCats)
     .map(c=>`<button class="mtab${svcSel===c.id?' on':''}" onclick="dsCat('svc','${esc(c.id)}')">${esc(c.label)} ${c.count}</button>`).join('');
   const svcHtml=(q&&!svcRows.length)?'':dsRender('svc','Katalog usług — jedna tabela, bez duplikatów',svcRows,svcCols,
     {toolbar:`<div class="links" style="margin:0 0 8px">${svcChips}`+
@@ -1716,13 +1718,19 @@ async function saveAlertEmail(){const el=document.getElementById('alert-email');
   try{const r=await fetch('/api/alerts/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({patch:{email:{enabled:!!to,to:to}}})});
     const j=await r.json();if(!j.ok)alert(j.error||'nie zapisano');await loadAlerts();render()}catch(e){alert('błąd: '+e)}}
 
-async function load(force){if(PAUSED&&!force){document.getElementById('stamp').textContent='wstrzymane (⏸ Pauza)';return}
+let VISIBLE=true;
+document.addEventListener('visibilitychange',()=>{VISIBLE=!document.hidden;
+  if(VISIBLE){load();thumbRefresh()}});
+async function load(force){if((PAUSED||!VISIBLE)&&!force){
+  const st=document.getElementById('stamp');
+  if(st)st.textContent=PAUSED?'wstrzymane (❚❚ Pauza)':'karta w tle — odświeżanie wstrzymane';
+  return}
   try{const r=await fetch('/api/state',{cache:'no-store'});state=await r.json();render();loadResources();loadChart();loadAlerts()}
   catch(e){document.getElementById('stamp').textContent='błąd: '+e}}
 const qEl=document.getElementById('q');let qTimer=null;
 qEl.addEventListener('input',e=>{q=e.target.value.trim().toLowerCase();
-  clearTimeout(qTimer);qTimer=setTimeout(()=>{render();loadResources()},120)});
-qEl.addEventListener('keydown',e=>{if(e.key==='Escape'){e.target.value='';q='';render();loadResources();e.target.blur()}});
+  clearTimeout(qTimer);qTimer=setTimeout(()=>{syncUrl();render();loadResources()},120)});
+qEl.addEventListener('keydown',e=>{if(e.key==='Escape'){e.target.value='';q='';syncUrl();render();loadResources();e.target.blur()}});
 document.addEventListener('keydown',e=>{if(e.key==='/'&&document.activeElement!==qEl&&!/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)){e.preventDefault();qEl.focus();qEl.select()}});
 const pzBtn=document.getElementById('pause');
 pzBtn.classList.toggle('on',PAUSED);pzBtn.textContent=PAUSED?'▶ Wznów':'❚❚ Pauza';
@@ -1736,8 +1744,17 @@ function dsSave(){try{localStorage.setItem('ph.ds',JSON.stringify(DS))}catch(e){
 function dsMode(key,m){DS[key]=Object.assign(DS[key]||{},{mode:m});dsSave();render();if(key==='res')loadResources()}
 function dsClose(key){DS[key]=Object.assign(DS[key]||{},{closed:true});dsSave();render();if(key==='res')loadResources()}
 function dsRestore(){Object.keys(DS).forEach(k=>{if(DS[k]&&DS[k].closed)DS[k].closed=false});dsSave();render();loadResources()}
-function dsCat(key,cat){DS[key]=Object.assign(DS[key]||{},{cat:cat});dsSave();LAST[key]=null;render()}
-function dsGroup(key,group){DS[key]=Object.assign(DS[key]||{},{group:group});dsSave();LAST[key]=null;render()}
+function syncUrl(){try{const u=new URL(location.href);const put=(k,v)=>{if(v)u.searchParams.set(k,v);else u.searchParams.delete(k)};
+  put('q',q);put('cat',(DS.svc&&DS.svc.cat)||'');put('group',(DS.svc&&DS.svc.group)||'');
+  history.replaceState(null,'',u)}catch(e){}}
+function readUrl(){try{const prm=new URLSearchParams(location.search);
+  q=(prm.get('q')||'').trim().toLowerCase();
+  const cat=prm.get('cat')||'',group=prm.get('group')||'';
+  if(cat||group)DS.svc=Object.assign(DS.svc||{},{cat:cat,group:group||'category'});
+  if(q){const el=document.getElementById('q');if(el)el.value=q}}catch(e){}}
+readUrl();
+function dsCat(key,cat){DS[key]=Object.assign(DS[key]||{},{cat:cat});dsSave();LAST[key]=null;syncUrl();render()}
+function dsGroup(key,group){DS[key]=Object.assign(DS[key]||{},{group:group});dsSave();LAST[key]=null;syncUrl();render()}
 async function svcAction(port,action){const names={restart:'restart',stop:'zatrzymać',start:'uruchomić','docker-restart':'zrestartować kontener','docker-stop':'zatrzymać kontener',locate:'pokazać grupę zasobów'};
   if(action!=='open'){const verb=names[action]||action;
     if(!confirm('Czy '+verb+' usługę na porcie '+port+'?'))return}
@@ -1813,7 +1830,7 @@ document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;
   if(lb&&lb.classList.contains('on')){closeGallery();return}
   // Esc clears the global filter too, not only while the search box has focus
   if(q&&!/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)){
-    q='';qEl.value='';qEl.dispatchEvent(new Event('input'));render();loadResources()}});
+    q='';qEl.value='';qEl.dispatchEvent(new Event('input'));syncUrl();render();loadResources()}});
 function thumbAsk(el){const url=el.getAttribute('data-url')||'';if(url)thumbCapture(url);
   if(el.tagName!=='IMG'){setTimeout(()=>thumbRefresh().then(()=>render()),7000);return}
   el.removeAttribute('onerror');
