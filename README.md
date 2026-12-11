@@ -236,7 +236,7 @@ port** (`wellmanifest.portalhub/catalog/v1`), z kategorią i rodzinnym produktem
   (kontener), `⛶ grupa` (proces w scope terminala → skok do „Zwalniania zasobów”),
 - każda akcja wymaga potwierdzenia, sterowanie systemowe wymaga
   `PORTALHUB_SYSTEM_CONTROL=1`, a endpoint jest za bramką loopback/token,
-- licznik w nagłówku mówi prawdę: `N usług · M web · K problemów (X 4xx/5xx, Y brak)`
+- licznik w nagłówku mówi prawdę: `N usług · M web · K problemów (X 4xx/5xx, Y brak odpowiedzi)`
   — porty TCP bez HTTP (VNC, TUI, ssh) **nie** są liczone jako „brak odpowiedzi”,
 - adresy w kolumnie „Otwórz” są zwinięte do `localhost +N` (jeden wpis zamiast pięciu).
 
