@@ -8,7 +8,21 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from portalhub import notify
+
+
+@pytest.fixture(autouse=True)
+def _isolated_config(monkeypatch, tmp_path):
+    """Never read this machine's real config: a stray threshold must not fail tests."""
+    monkeypatch.setattr(notify, "CONFIG_PATH", tmp_path / "notify.json")
+    monkeypatch.setattr(notify, "STATE_PATH", tmp_path / "notify-state.json")
+    monkeypatch.setattr(notify, "_HISTORY", [])
+    for name in ("PORTALHUB_ALERT_EMAIL", "PORTALHUB_SMTP_HOST", "PORTALHUB_SMTP_USER",
+                 "PORTALHUB_SMTP_FROM", "PORTALHUB_SMTP_PORT", "PORTALHUB_NOTIFY",
+                 "PORTALHUB_VOICE", "PORTALHUB_SMTP_PASSWORD"):
+        monkeypatch.delenv(name, raising=False)
 
 
 def _system(*, swap=10.0, avail=8.0, free=120.0, per_cpu=0.2, psi=0.0):
@@ -99,7 +113,7 @@ def test_check_notifies_once_then_renotifies_and_reports_recovery(monkeypatch, t
     monkeypatch.setattr(notify, "_HISTORY", [])
     sent: list[dict] = []
 
-    def fake_dispatch(alerts, *, cfg=None, subject, intro):
+    def fake_dispatch(alerts, *, cfg=None, subject, intro, record=True):
         sent.append({"codes": [a["code"] for a in alerts], "subject": subject})
         return [{"channel": "voice", "state": "sent"}]
 
@@ -164,3 +178,67 @@ def test_config_file_roundtrip_is_private(monkeypatch, tmp_path):
     # environment wins over the file, so a secret never has to be stored
     monkeypatch.setenv("PORTALHUB_ALERT_EMAIL", "ops@example.com")
     assert notify.load_config()["email"]["to"] == "ops@example.com"
+
+
+def test_check_never_deadlocks_when_a_real_dispatch_runs(monkeypatch, tmp_path):
+    """Regression: dispatch() -> _record() re-entered the lock held by check().
+
+    The sampler used to hang on the very first alert, so no notification was ever
+    delivered and no state was written. This test would hang forever without the
+    fix, hence the thread + join timeout instead of a direct call.
+    """
+    import threading
+
+    monkeypatch.setattr(notify, "STATE_PATH", tmp_path / "notify-state.json")
+    monkeypatch.setattr(notify, "CONFIG_PATH", tmp_path / "notify.json")
+    monkeypatch.setattr(notify, "_HISTORY", [])
+    # silence every channel so the test stays offline and quiet
+    quiet = notify._merge(notify.DEFAULTS, {
+        "voice": {"enabled": False}, "desktop": {"enabled": False},
+        "email": {"enabled": False}})
+    outcome: dict = {}
+
+    def run():
+        outcome["result"] = notify.check(_system(swap=95.0), cfg=quiet, now=1000.0)
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(timeout=5)
+    assert not worker.is_alive(), "check() deadlocked on its own lock"
+    assert outcome["result"]["active"] == ["swap-high"]
+    # the active set was persisted, so a restart does not re-notify from scratch
+    saved = json.loads((tmp_path / "notify-state.json").read_text())
+    assert "swap-high" in saved["active"]
+    assert saved["active"]["swap-high"]["lastSent"] == 1000.0
+
+
+def test_recovery_is_delivered_outside_the_lock(monkeypatch, tmp_path):
+    import threading
+
+    monkeypatch.setattr(notify, "STATE_PATH", tmp_path / "state.json")
+    monkeypatch.setattr(notify, "CONFIG_PATH", tmp_path / "notify.json")
+    monkeypatch.setattr(notify, "_HISTORY", [])
+    quiet = notify._merge(notify.DEFAULTS, {"voice": {"enabled": False},
+                                            "desktop": {"enabled": False}})
+    notify.check(_system(swap=95.0), cfg=quiet, now=100.0)
+    done: dict = {}
+    worker = threading.Thread(target=lambda: done.update(
+        notify.check(_system(swap=10.0), cfg=quiet, now=200.0)), daemon=True)
+    worker.start()
+    worker.join(timeout=5)
+    assert not worker.is_alive()
+    assert done["active"] == []
+    assert json.loads((tmp_path / "state.json").read_text())["active"] == {}
+
+
+def test_history_records_notifications_as_entries_not_keys(monkeypatch, tmp_path):
+    """Regression: ``extend({...})`` stored the dict *keys* as history entries."""
+    monkeypatch.setattr(notify, "STATE_PATH", tmp_path / "state.json")
+    monkeypatch.setattr(notify, "CONFIG_PATH", tmp_path / "notify.json")
+    monkeypatch.setattr(notify, "_HISTORY", [])
+    monkeypatch.setattr(notify, "dispatch", lambda *a, **k: [{"channel": "voice", "state": "sent"}])
+    notify.check(_system(swap=95.0), now=50.0)
+    saved = json.loads((tmp_path / "state.json").read_text())
+    assert isinstance(saved["history"], list) and saved["history"]
+    assert all(isinstance(item, dict) for item in saved["history"])
+    assert saved["history"][0]["channels"][0]["channel"] == "voice"

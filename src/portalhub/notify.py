@@ -50,7 +50,7 @@ DEFAULTS: dict = {
 }
 
 SEVERITY = {"info": 0, "warn": 1, "bad": 2}
-_LOCK = threading.Lock()
+_LOCK = threading.RLock()
 _HISTORY: list[dict] = []
 _HISTORY_MAX = 30
 
@@ -250,6 +250,20 @@ def send_email(subject: str, body: str, cfg: dict | None = None, *, to: str | No
     return {"channel": "email", "state": "sent", "to": message["To"]}
 
 
+def _dedupe_history(items: list[dict]) -> list[dict]:
+    seen: set = set()
+    out: list[dict] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        key = (str(item.get("at")), json.dumps(item.get("channels") or [], sort_keys=True))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(item)
+    return out
+
+
 def _load_state() -> dict:
     try:
         state = json.loads(STATE_PATH.read_text())
@@ -274,7 +288,8 @@ def _record(entry: dict) -> None:
         del _HISTORY[:-_HISTORY_MAX]
 
 
-def dispatch(alerts: list[dict], *, cfg: dict | None = None, subject: str, intro: str) -> list[dict]:
+def dispatch(alerts: list[dict], *, cfg: dict | None = None, subject: str, intro: str,
+             record: bool = True) -> list[dict]:
     """Send one message through every enabled channel that matches the severity."""
     cfg = cfg or load_config()
     worst = max((SEVERITY.get(a.get("severity"), 0) for a in alerts), default=0)
@@ -296,61 +311,77 @@ def dispatch(alerts: list[dict], *, cfg: dict | None = None, subject: str, intro
         "codes": [a["code"] for a in alerts],
         "channels": results,
     }
-    _record(entry)
+    if record:
+        _record(entry)
     return results
 
 
 def check(system: dict, *, cfg: dict | None = None, now: float | None = None,
           dry_run: bool = False) -> dict:
-    """Evaluate triggers, notify on new/escalated alerts and on recovery.
+    """Evaluate triggers, notify on new alerts and on recovery.
 
-    ``cooldownSeconds`` debounces a first report, ``renotifySeconds`` repeats a
-    still-active alert so a forgotten 100% swap does not stay silent forever.
+    ``renotifySeconds`` repeats a still-active alert so a forgotten 100% swap
+    does not stay silent forever. The bookkeeping happens under the lock, but
+    delivery runs *outside* it: ``dispatch`` may block on SMTP or audio and must
+    never hold the state lock (that self-deadlocked the sampler once).
     """
     cfg = cfg or load_config()
     now = now if now is not None else time.time()
+    host = os.uname().nodename
     alerts = evaluate(system, cfg)
     current = {alert["code"]: alert for alert in alerts}
+    fresh: list[dict] = []
+    repeated: list[dict] = []
+    recovered: list[dict] = []
     with _LOCK:
         state = _load_state()
         active: dict = state["active"]
-        sent: list[dict] = []
         for code, alert in current.items():
             previous = active.get(code)
             if previous is None:
-                if not dry_run:
-                    sent.extend(dispatch([alert], cfg=cfg,
-                                         subject="PortalHub: %s" % alert["title"],
-                                         intro="Alert zasobów na %s." % os.uname().nodename))
+                fresh.append(alert)
                 active[code] = {"since": now, "lastSent": now, "severity": alert["severity"]}
-            elif now - float(previous.get("lastSent") or 0) >= float(cfg["renotifySeconds"]) and not dry_run:
-                sent.extend(dispatch([alert], cfg=cfg,
-                                     subject="PortalHub (nadal): %s" % alert["title"],
-                                     intro="Alert nadal aktywny na %s." % os.uname().nodename))
+            elif now - float(previous.get("lastSent") or 0) >= float(cfg["renotifySeconds"]):
+                repeated.append(alert)
                 previous["lastSent"] = now
         for code in [c for c in active if c not in current]:
-            if not dry_run:
-                sent.extend(dispatch([{"code": code, "title": "Zasoby wróciły do normy",
-                                       "detail": "warunek %s już nie jest spełniony" % code,
-                                       "severity": "info", "speech": "Zasoby wróciły do normy."}],
-                                     cfg=cfg, subject="PortalHub: powrót do normy (%s)" % code,
-                                     intro="Alert %s ustąpił na %s." % (code, os.uname().nodename)))
+            recovered.append({"code": code, "title": "Zasoby wróciły do normy",
+                              "detail": "warunek %s już nie jest spełniony" % code,
+                              "severity": "info", "speech": "Zasoby wróciły do normy."})
             active.pop(code, None)
         state["active"] = active
-        if sent:
-            state.setdefault("history", []).extend({"at": time.strftime("%Y-%m-%d %H:%M:%S"),
-                                                   "channels": sent})
-            state["history"] = state["history"][-20:]
         if not dry_run:
             _save_state(state)
-        return {
-            "schema": "wellmanifest.portalhub/alerts/v1",
-            "evaluatedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "alerts": alerts,
-            "active": sorted(active),
-            "notifications": sent,
-            "dryRun": dry_run,
-        }
+    sent: list[dict] = []
+    if not dry_run:
+        for alert in fresh:
+            sent.extend(dispatch([alert], cfg=cfg, subject="PortalHub: %s" % alert["title"],
+                                 intro="Alert zasobów na %s." % host, record=False))
+        for alert in repeated:
+            sent.extend(dispatch([alert], cfg=cfg, subject="PortalHub (nadal): %s" % alert["title"],
+                                 intro="Alert nadal aktywny na %s." % host, record=False))
+        for alert in recovered:
+            sent.extend(dispatch([alert], cfg=cfg,
+                                 subject="PortalHub: powrót do normy (%s)" % alert["code"],
+                                 intro="Alert %s ustąpił na %s." % (alert["code"], host), record=False))
+        if sent:
+            with _LOCK:
+                state = _load_state()
+                state.setdefault("history", []).append(
+                    {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "channels": sent})
+                state["history"] = [item for item in state["history"] if isinstance(item, dict)][-20:]
+                _save_state(state)
+    with _LOCK:
+        state = _load_state()
+        active = state.get("active") or {}
+    return {
+        "schema": "wellmanifest.portalhub/alerts/v1",
+        "evaluatedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "alerts": alerts,
+        "active": sorted(active),
+        "notifications": sent,
+        "dryRun": dry_run,
+    }
 
 
 def status(system: dict | None = None, cfg: dict | None = None) -> dict:
@@ -377,6 +408,6 @@ def status(system: dict | None = None, cfg: dict | None = None) -> dict:
         },
         "cooldownSeconds": cfg["cooldownSeconds"],
         "renotifySeconds": cfg["renotifySeconds"],
-        "history": (state.get("history") or [])[-5:] + _HISTORY[-5:],
+        "history": _dedupe_history((state.get("history") or [])[-5:] + _HISTORY[-5:]),
         "configPath": str(CONFIG_PATH),
     }
