@@ -778,7 +778,7 @@ def thumbs_snapshot(*, urls: list[str] | None = None, capture: bool = True) -> d
 def capture_one(url: str) -> dict:
     """Explicit request from the page (one URL); ignores fresh entries."""
     if not THUMB_ENABLED or not _thumb_allowed(url):
-        return {"ok": False, "error": "thumbs disabled or url not local"}
+        return {"ok": False, "code": "PORTALHUB-THUMB-001", "error": "thumbs disabled or url not local"}
     item = thumb_status(url)
     if item["state"] == "fresh" or item["capturing"]:
         return {"ok": True, "state": item["state"]}
@@ -807,13 +807,14 @@ SERVICE_ACTIONS = {"open", "restart", "stop", "start", "docker-restart", "docker
 def service_action(port: int, action: str, *, confirm: bool) -> dict:
     """Run one action the catalog offers for a port. Nothing implicit, nothing silent."""
     if action not in SERVICE_ACTIONS:
-        return {"ok": False, "error": "action %r nie jest dozwolona" % action}
+        return {"ok": False, "code": "PORTALHUB-CATALOG-001", "error": "action %r nie jest dozwolona" % action}
     data = service_catalog()
     row = next((item for item in data["rows"] if item["port"] == int(port)), None)
     if row is None:
-        return {"ok": False, "error": "nie znam portu %s" % port}
+        return {"ok": False, "code": "PORTALHUB-CATALOG-001", "error": "nie znam portu %s" % port}
     if action not in row["actions"]:
-        return {"ok": False, "error": "ta usługa nie oferuje %s (dostępne: %s)"
+        return {"ok": False, "code": "PORTALHUB-CATALOG-001",
+                "error": "ta usługa nie oferuje %s (dostępne: %s)"
                 % (action, ", ".join(row["actions"]) or "brak"), "available": row["actions"]}
     if action == "open":
         return {"ok": True, "action": action, "url": row["url"], "row": row}
@@ -823,11 +824,11 @@ def service_action(port: int, action: str, *, confirm: bool) -> dict:
         return {"ok": bool(match), "action": action, "group": (match or {}).get("id"),
                 "label": (match or {}).get("label"), "row": row}
     if not confirm:
-        return {"ok": False, "error": "confirm=true jest wymagane"}
+        return {"ok": False, "code": "PORTALHUB-CATALOG-001", "error": "confirm=true jest wymagane"}
     if action.startswith("docker-"):
         container = row.get("container")
         if not container:
-            return {"ok": False, "error": "brak kontenera dla tego portu"}
+            return {"ok": False, "code": "PORTALHUB-CATALOG-001", "error": "brak kontenera dla tego portu"}
         verb = action.split("-", 1)[1]
         done = subprocess.run(["docker", verb, container], capture_output=True, text=True, timeout=60, check=False)
         result = {"ok": done.returncode == 0, "returncode": done.returncode,
@@ -835,7 +836,7 @@ def service_action(port: int, action: str, *, confirm: bool) -> dict:
     else:
         unit, scope = row.get("unit"), row.get("scope")
         if not unit or scope not in {"user", "system"}:
-            return {"ok": False, "error": "ten port nie ma jednostki systemd"}
+            return {"ok": False, "code": "PORTALHUB-CATALOG-001", "error": "ten port nie ma jednostki systemd"}
         if scope == "system" and os.environ.get("PORTALHUB_SYSTEM_CONTROL", "0") != "1":
             return {"ok": False, "error": "sterowanie systemowe wyłączone (PORTALHUB_SYSTEM_CONTROL=1)"}
         result = bootcron.boot_action(scope, unit, action)

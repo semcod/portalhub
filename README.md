@@ -1,6 +1,31 @@
 # portalhub
 
 
+## Weryfikacja
+
+```bash
+# szybko, offline, bez przeglądarki (86 testów)
+python3 -m pytest
+
+# 29 sprawdzeń w prawdziwej przeglądarce (Playwright + Chrome)
+python3 scripts/ui_smoke.py --base-url http://127.0.0.1:18880/
+
+# to samo przez pytest, tylko gdy wiemy, że instancja działa
+PORTALHUB_UI_SMOKE=http://127.0.0.1:18880/ python3 -m pytest tests/test_ui_smoke.py
+```
+
+`scripts/ui_smoke.py` sprawdza: liczbę sekcji, pojedynczy katalog usług, brak
+starych tabel, kafelki, wykres SVG, kanały alertów, miniatury, chipsy kategorii,
+selektor grupowania, akcje w wierszach, trzy tryby, filtr kategorii, grupowanie po
+rodzinie, ślad akcji w URL, galerię (pasek karty, ikony SVG, 2 kolumny, Esc),
+wyszukiwanie globalne + reset, zamrożenie/zamknięcie/przywrócenie sekcji oraz
+pauzę i wznowienie. Kod wyjścia ≠ 0 przy błędzie lub błędzie w konsoli.
+
+Kody diagnostyczne (np. `PORTALHUB-CATALOG-001`, `PORTALHUB-NOTIFY-001`,
+`PORTALHUB-THUMB-001`) są zarejestrowane w [`errors/catalog.v1.json`](errors/catalog.v1.json)
+razem z runbookami; test `tests/test_error_catalog.py` pilnuje zgodności katalogu
+z kodami, które naprawdę zwraca API.
+
 ## AI Cost Tracking
 
 ![PyPI](https://img.shields.io/badge/pypi-costs-blue) ![Version](https://img.shields.io/badge/version-0.2.8-blue) ![Python](https://img.shields.io/badge/python-3.9+-blue) ![License](https://img.shields.io/badge/license-Apache--2.0-green)

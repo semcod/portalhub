@@ -5,6 +5,9 @@
   "errorsDirectory": "runbooks",
   "diagnosticCodes": [
     "PORTALHUB-CONTROL-001",
-    "PORTALHUB-WILLMUX-001"
+    "PORTALHUB-WILLMUX-001",
+    "PORTALHUB-CATALOG-001",
+    "PORTALHUB-NOTIFY-001",
+    "PORTALHUB-THUMB-001"
   ]
 }

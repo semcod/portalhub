@@ -177,10 +177,10 @@ def speak(text: str, cfg: dict | None = None, *, wait: bool = False) -> dict:
     """Say one short sentence on the local audio device (never blocking by default)."""
     cfg = cfg or load_config()
     if not cfg["voice"].get("enabled"):
-        return {"channel": "voice", "state": "skipped", "reason": "wyłączone w konfiguracji"}
+        return {"channel": "voice", "state": "skipped", "code": "PORTALHUB-NOTIFY-001", "reason": "wyłączone w konfiguracji"}
     found = _voice_command()
     if not found:
-        return {"channel": "voice", "state": "skipped", "reason": "brak spd-say/espeak-ng"}
+        return {"channel": "voice", "state": "skipped", "code": "PORTALHUB-NOTIFY-001", "reason": "brak spd-say/espeak-ng"}
     cmd, name = found
     lang = str(cfg["voice"].get("lang") or "pl")
     cmd = [part if part != "pl" else lang for part in cmd]
@@ -198,9 +198,9 @@ def speak(text: str, cfg: dict | None = None, *, wait: bool = False) -> dict:
 def desktop(text: str, cfg: dict | None = None, *, urgency: str = "critical") -> dict:
     cfg = cfg or load_config()
     if not cfg["desktop"].get("enabled"):
-        return {"channel": "desktop", "state": "skipped", "reason": "wyłączone w konfiguracji"}
+        return {"channel": "desktop", "state": "skipped", "code": "PORTALHUB-NOTIFY-001", "reason": "wyłączone w konfiguracji"}
     if not shutil.which("notify-send"):
-        return {"channel": "desktop", "state": "skipped", "reason": "brak notify-send"}
+        return {"channel": "desktop", "state": "skipped", "code": "PORTALHUB-NOTIFY-001", "reason": "brak notify-send"}
     try:
         subprocess.run(["notify-send", "-u", urgency, "-a", "PortalHub", "PortalHub", text],
                        timeout=10, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -226,7 +226,7 @@ def send_email(subject: str, body: str, cfg: dict | None = None, *, to: str | No
     cfg = cfg or load_config()
     ok, reason = smtp_ready(cfg)
     if not ok:
-        return {"channel": "email", "state": "skipped", "reason": reason}
+        return {"channel": "email", "state": "skipped", "code": "PORTALHUB-NOTIFY-001", "reason": reason}
     mail = cfg["email"]
     sender = str(mail.get("from") or mail.get("user") or "portalhub@localhost")
     message = EmailMessage()
