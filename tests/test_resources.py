@@ -157,3 +157,29 @@ def test_index_html_script_parses():
                 f"unterminated single quote at script line {number}: {line[:80]}"
             )
         assert "join('\\n')" in script, "the multi-line confirm/alert escapes must survive Python"
+
+
+def test_operations_layer_names_action_uris_and_rest_capsules():
+    from portalhub import server
+
+    payload = server.resources_operations()
+    assert payload["schema"] == "wellmanifest.portalhub/operations/v1"
+    uris = {op["uri"]: op for op in payload["operations"]}
+    assert "uri://portalhub/resources/list" in uris
+    release = uris["uri://portalhub/resources/release"]
+    assert release["method"] == "POST" and release["effect"] == "mutate"
+    assert release["arguments"]["confirm"]["required"] is True
+    for op in payload["operations"]:
+        assert op["uri"].startswith("uri://portalhub/")
+        assert op["rest"].startswith("/api/")
+
+
+def test_openapi_document_covers_the_release_operation():
+    from portalhub import server
+
+    document = server.openapi_document("127.0.0.1", 18880)
+    assert document["openapi"].startswith("3.")
+    assert document["servers"][0]["url"] == "http://127.0.0.1:18880"
+    body = document["paths"]["/api/resources/release"]["post"]
+    assert body["operationId"] == "portalhub_resources_release"
+    assert body["requestBody"]["content"]["application/json"]["schema"]["required"] == ["ids", "confirm"]

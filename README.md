@@ -76,6 +76,55 @@ przelicza plan z aktualnego stanu i odmawia dla `critical`. Wymagane
 `confirm=true`, a sterowanie działa tylko z loopback (albo z `PORTALHUB_TOKEN`).
 Cel swapu: `PORTALHUB_SWAP_TARGET` (domyślnie 80%).
 
+## Interfejsy (CLI, REST, MCP, A2A, gRPC)
+
+| Warstwa | Status | Jak |
+| --- | --- | --- |
+| **CLI** | działa | `portalhub resources list\|plan\|release`, `portalhub uri <action-uri>` |
+| **REST** | działa | `GET /api/resources`, `POST /api/resources/release`, `GET /api/operations`, `GET /api/openapi` |
+| **MCP** | przez `urirun` | rejestr tras → `urirun-connector-mcp` (`GET /routes` → narzędzia MCP → `POST /run`) |
+| **A2A** | przez `urirun` | ten sam rejestr → `urirun-connector-a2a` (Agent Card z `/routes`) |
+| **gRPC** | brak | nie ma go w tym stacku (ani w `urirun-connectors`, ani w standardach `wellmanifest/nl-*`) |
+
+### CLI
+
+```bash
+portalhub resources list --top 15          # grupy: priorytet, swap, istotność
+portalhub resources plan                   # plan JSON do celu swapu
+portalhub resources release --ids unit:ollama.service --confirm
+portalhub uri uri://portalhub/resources/list
+portalhub uri uri://portalhub/resources/release --ids unit:x.scope --confirm
+```
+
+`resources list` bierze **dwa pomiary CPU** (1,2 s), żeby jedna komenda już znała
+aktywność; bez tego istotność byłaby `unknown`.
+
+### Kanoniczna warstwa URI (`wellmanifest/nl-uri-dsl-llm`)
+
+`GET /api/operations` zwraca `wellmanifest.portalhub/operations/v1` — dla każdej
+operacji: Action URI, metoda REST, argumenty i efekt (`read`/`mutate` +
+`authority`). To ten artefakt czyta adapter transportu, a nie kod źródłowy:
+
+```
+uri://portalhub/resources/list      GET  /api/resources
+uri://portalhub/resources/release   POST /api/resources/release   mutate, loopback-or-token
+uri://portalhub/system/state        GET  /api/state
+uri://portalhub/vms/action          POST /api/vms/action          mutate
+```
+
+### MCP i A2A: rejestracja w `urirun`
+
+```bash
+urirun add-openapi http://127.0.0.1:18880/api/openapi --scheme portalhub --target api
+urirun compile && urirun list            # trasy w rejestrze
+# dalej: urirun-connector-mcp (narzędzia MCP) i urirun-connector-a2a (Agent Card)
+```
+
+Dwie znane przeszkody w tym środowisku (stan 2026-12-11): `urirun add-openapi`
+kończy się `ModuleNotFoundError: urirun_openapi_import` (brak pakietu
+`urirun-openapi-import`), a `urirun add-command` zapisuje binding, który wymaga
+`urirun compile` i schematu `<scheme>://<target>/<path>` — nie `uri://`.
+
 ## Instalacja
 
 ```bash

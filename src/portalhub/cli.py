@@ -42,6 +42,24 @@ def main(argv: list[str] | None = None) -> int:
     action.add_argument("action")
     action.add_argument("--dry-run", action="store_true", help="show the offered actions without calling willmux")
 
+    res = sub.add_parser("resources", help="grupy zasobów: list, plan, release")
+    res_sub = res.add_subparsers(dest="res_command", required=True)
+    res_list = res_sub.add_parser("list", help="grupy z priorytetem, swapem i istotnością")
+    res_list.add_argument("--json", action="store_true")
+    res_list.add_argument("--top", type=int, default=25)
+    res_plan = res_sub.add_parser("plan", help="plan zwolnienia do celu swapu")
+    res_plan.add_argument("--json", action="store_true")
+    res_release = res_sub.add_parser("release", help="zatrzymaj wybrane grupy")
+    res_release.add_argument("--ids", required=True, help="id grupy, oddzielone przecinkami")
+    res_release.add_argument("--confirm", action="store_true", help="wymagane, żeby naprawdę zatrzymać")
+    res_release.add_argument("--json", action="store_true")
+
+    uri = sub.add_parser("uri", help="wywołaj Action URI, np. uri://portalhub/resources/list")
+    uri.add_argument("action_uri")
+    uri.add_argument("--ids", default="")
+    uri.add_argument("--confirm", action="store_true")
+    uri.add_argument("--json", action="store_true")
+
     args = parser.parse_args(argv)
     if args.command in (None, "serve"):
         from .server import serve as serve_server
@@ -73,6 +91,20 @@ def main(argv: list[str] | None = None) -> int:
         result = willmux.control_vm(args.vm_id, args.action)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result.get("ok") else 1
+    if args.command == "resources":
+        if args.res_command == "list":
+            return _resources_list(args.json, args.top)
+        if args.res_command == "plan":
+            from . import server
+
+            snap = _warm_snapshot()
+            _print(snap.get("plan") or {}, True)
+            return 0
+        return _resources_release(
+            [item for item in args.ids.split(",") if item], args.confirm, args.json
+        )
+    if args.command == "uri":
+        return _uri(args.action_uri, [item for item in args.ids.split(",") if item], args.confirm, args.json)
     if args.command in {"status", "scan"}:
         from . import server
 
@@ -83,4 +115,69 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(data, ensure_ascii=False, indent=2))
         return 0
     parser.error("unknown command")
+    return 2
+
+def _print(data, as_json: bool) -> None:
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+
+
+
+def _warm_snapshot():
+    """Two samples ~1.2 s apart, so a one-shot CLI call already knows activity."""
+    import time
+
+    from . import server
+
+    server._cache.pop("resources", None)  # noqa: SLF001 - same package
+    server.resources_snapshot()
+    time.sleep(1.2)
+    server._cache.pop("resources", None)  # noqa: SLF001
+    return server.resources_snapshot()
+
+def _resources_list(as_json: bool, top: int) -> int:
+    from . import server
+
+    snap = _warm_snapshot()
+    if as_json:
+        _print(snap, True)
+        return 0
+    swap = snap.get("swap") or {}
+    plan = snap.get("plan") or {}
+    print(f"swap {swap.get('swapPercent')}% / cel {plan.get('targetSwapPercent')}%  "
+          f"| do oddania {plan.get('plannedSwapMiB')} MiB z {len(plan.get('steps') or [])} grup")
+    print(f"{'GRUPA':<52} {'PRIORYTET':<11} {'SWAP MiB':>9}  ISTOTNOŚĆ")
+    for group in (snap.get("groups") or [])[:top]:
+        print(f"{group['name'][:52]:<52} {group['priority']:<11} "
+              f"{group['swapMiB']:>9.1f}  {group['importance']} — {group['guidance']}")
+    return 0
+
+
+def _resources_release(ids: list[str], confirm: bool, as_json: bool) -> int:
+    from . import server
+
+    result = server.resources_release(ids, confirm=confirm)
+    if as_json:
+        _print(result, True)
+    else:
+        print(f"ok={result.get('ok')} count={result.get('count')} error={result.get('error', '')}")
+        for item in result.get("released") or []:
+            print(f"  {item.get('id')}: {'ok' if item.get('ok') else item.get('error')}")
+    return 0 if result.get("ok") else 1
+
+
+def _uri(action_uri: str, ids: list[str], confirm: bool, as_json: bool) -> int:
+    """Deterministic Action URI dispatch (wellmanifest/nl-uri-dsl-llm), no LLM."""
+    from . import server
+
+    route = action_uri.removeprefix("uri://portalhub/").strip("/")
+    if route == "resources/list":
+        return _resources_list(as_json, 25)
+    if route == "resources/release":
+        return _resources_release(ids, confirm, as_json)
+    if route == "system/state":
+        _print(server.system_state(), True)
+        return 0
+    known = [op["uri"] for op in server.resources_operations()["operations"]]
+    print(f"nieznana akcja: {action_uri}", file=sys.stderr)
+    print("dostępne: " + ", ".join(known), file=sys.stderr)
     return 2

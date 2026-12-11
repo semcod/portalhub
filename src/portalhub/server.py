@@ -206,6 +206,120 @@ def resources_snapshot() -> dict:
     return cached("resources", 10.0, build)
 
 
+def resources_operations() -> dict:
+    """Canonical operation layer (wellmanifest/nl-uri-dsl-llm).
+
+    Each entry names an Action URI, the REST capsule that executes it and the
+    arguments it takes, so a transport adapter (urirun → MCP / A2A) can project
+    it without reading this source.
+    """
+    return {
+        "schema": "wellmanifest.portalhub/operations/v1",
+        "repository": "semcod/portalhub",
+        "operations": [
+            {
+                "uri": "uri://portalhub/resources/list",
+                "method": "GET",
+                "rest": "/api/resources",
+                "summary": "Grupy zasobów z priorytetem, swapem i istotnością",
+                "arguments": {},
+                "effect": "read",
+            },
+            {
+                "uri": "uri://portalhub/resources/release",
+                "method": "POST",
+                "rest": "/api/resources/release",
+                "summary": "Zwalnia wybrane grupy (ids + confirm)",
+                "arguments": {
+                    "ids": {"type": "array", "items": "string", "required": True},
+                    "confirm": {"type": "boolean", "required": True},
+                },
+                "effect": "mutate",
+                "authority": "loopback-or-token",
+            },
+            {
+                "uri": "uri://portalhub/system/state",
+                "method": "GET",
+                "rest": "/api/state",
+                "summary": "Stan hosta, portali, VMs i PSI",
+                "arguments": {},
+                "effect": "read",
+            },
+            {
+                "uri": "uri://portalhub/vms/action",
+                "method": "POST",
+                "rest": "/api/vms/action",
+                "summary": "Akcja oferowana przez willmux dla VM",
+                "arguments": {
+                    "id": {"type": "string", "required": True},
+                    "action": {"type": "string", "required": True},
+                },
+                "effect": "mutate",
+                "authority": "loopback-or-token",
+            },
+        ],
+    }
+
+
+def openapi_document(host: str = "127.0.0.1", port: int = PORT) -> dict:
+    """Minimal OpenAPI 3.0 so `urirun add-openapi` can adopt these operations."""
+    base = f"http://{host}:{port}"
+    return {
+        "openapi": "3.0.3",
+        "info": {"title": "PortalHub", "version": "0.2.8"},
+        "servers": [{"url": base}],
+        "paths": {
+            "/api/resources": {
+                "get": {
+                    "operationId": "portalhub_resources_list",
+                    "summary": "Groups with priority, swap and importance",
+                    "responses": {"200": {"description": "snapshot"}},
+                }
+            },
+            "/api/resources/release": {
+                "post": {
+                    "operationId": "portalhub_resources_release",
+                    "summary": "Release selected groups (ids + confirm)",
+                    "requestBody": {
+                        "required": True,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "required": ["ids", "confirm"],
+                                    "properties": {
+                                        "ids": {"type": "array", "items": {"type": "string"}},
+                                        "confirm": {"type": "boolean"},
+                                    },
+                                }
+                            }
+                        },
+                    },
+                    "responses": {
+                        "200": {"description": "released"},
+                        "400": {"description": "confirm or ids missing"},
+                        "403": {"description": "control denied"},
+                    },
+                }
+            },
+            "/api/state": {
+                "get": {
+                    "operationId": "portalhub_system_state",
+                    "summary": "Host, portals, VMs and PSI",
+                    "responses": {"200": {"description": "state"}},
+                }
+            },
+            "/healthz": {
+                "get": {
+                    "operationId": "portalhub_health",
+                    "summary": "Liveness",
+                    "responses": {"200": {"description": "ok"}},
+                }
+            },
+        },
+    }
+
+
 def resources_release(ids: list[str], *, confirm: bool) -> dict:
     """Stop the selected groups. The client sends ids, never commands."""
     wanted = {str(item) for item in ids if item}
@@ -799,6 +913,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, "application/json", json.dumps({"error": str(error)}))
                 return
             self._send(200, "application/json", json.dumps(payload, ensure_ascii=False))
+            return
+        if self.path.startswith("/api/operations"):
+            self._send(200, "application/json", json.dumps(resources_operations(), ensure_ascii=False))
+            return
+        if self.path.startswith("/api/openapi"):
+            self._send(200, "application/json", json.dumps(openapi_document(), ensure_ascii=False))
             return
         if self.path.startswith("/healthz"):
             self._send(200, "text/plain", "ok\n")
