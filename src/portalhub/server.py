@@ -697,6 +697,13 @@ class Handler(BaseHTTPRequestHandler):
         self._send(204, "text/plain", "", cors=True)
 
     def do_GET(self):  # noqa: N802 - http.server API
+        if self.path.startswith("/ecosystem-menu.js"):
+            asset = Path(__file__).with_name("static") / "ecosystem-menu.js"
+            if asset.is_file():
+                self._send(200, "application/javascript; charset=utf-8", asset.read_text(encoding="utf-8"))
+            else:
+                self._send(404, "text/plain", "ecosystem-menu.js missing")
+            return
         if self.path.startswith("/portalmenu.js"):
             asset = Path(__file__).with_name("static") / "portalmenu.js"
             if asset.is_file():

@@ -126,3 +126,10 @@ def test_portal_report_shape(monkeypatch):
     assert report["schema"] == "wellmanifest.portal/report/v1"
     assert set(["observations", "proposals", "grants", "executions", "receipts"]).issubset(report)
     assert "conformance" in report
+
+
+def test_ecosystem_menu_asset():
+    from pathlib import Path
+    asset = Path(__file__).parents[1] / "src/portalhub/static/ecosystem-menu.js"
+    assert asset.is_file() and "heyasa-eco" in asset.read_text(encoding="utf-8")
+    assert "data-eco-orientation" in asset.read_text(encoding="utf-8")
