@@ -262,7 +262,7 @@ def test_index_emits_every_dataset_section():
     assert "dsRender('svc','Katalog usług" in html
     for gone in ("'pui'", "'papi'", "'pctl'"):
         assert gone not in html, gone
-    for key in ("vms", "prob", "svc", "sub", "timers", "top", "res", "found", "notify"):
+    for key in ("vms", "prob", "svc", "sub", "timers", "top", "res", "found", "notify", "uribus"):
         assert "dsRender('%s'" % key in html, key
     for marker in ("dsMode(", "dsClose(", "dsRestore(", "dsFreeze(", 'class="mtab'):
         assert marker in html, marker
@@ -586,3 +586,19 @@ def test_catalog_shows_cpu_ram_io_and_gpu_per_service():
     for label in ('CPU tego procesu', 'RAM procesu (RSS)', 'dysk: odczyt / zapis', 'pamiec GPU procesu'):
         assert label in html, label
     assert 'brak pomiaru — proces innego użytkownika' in html
+
+
+def test_page_has_a_uribus_view_with_the_last_two_hundred_events():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    assert "'/api/uribus?limit=200'" in html
+    assert "function ubHtml()" in html and "function loadUribus()" in html
+    assert "Urubus — ${rows.length} z ${all.length} ostatnich zdarzeń" in html
+    for column in ("'Czas'", "'Aktor'", "'Typ'", "'Status'", "'Cel'", "'Repozytorium'", "'Podsumowanie'"):
+        assert column in html, column
+    # status chips filter the same table, and a down bus is named, not faked
+    assert "function dsStatus(key,st)" in html
+    assert "brak połączenia z uribus" in html and 'heyasa-uribus-dispatcher' in html
+    # the global search reaches the bus events as their own category
+    assert "'Urubus (zdarzenia)'" in html

@@ -356,6 +356,31 @@ klucz i własny podpis treści:
 - `❚❚ Pauza` w nagłówku strony wstrzymuje cały cykl (stan w `localStorage`,
   `▶ Wznów` przywraca), `Odśwież` działa zawsze.
 
+### Widok Urubus: 200 ostatnich zdarzeń
+
+Sekcja **„Urubus — N z 200 ostatnich zdarzeń”** pokazuje strumień zdarzeń z magistrali
+(`http://127.0.0.1:18799/v1/events?limit=200`), najnowsze pierwsze:
+
+| Kolumna | Znaczenie |
+| --- | --- |
+| Czas | `urt.at` zdarzenia |
+| Aktor | kto to zrobił (`actor` / `owner_principal`) |
+| Typ | `kind` / `log_type` + schemat rekordu (`uritime.urtlog.record/v2`) |
+| Status | kropka: zielona `succeeded`, żółta `planned`, czerwona `failed` |
+| Cel | akcja z `uri.action` (np. `sensor_read`, `evaluate_operation`) |
+| Repozytorium | `repository`, jeśli zdarzenie je niesie |
+| Podsumowanie | krótkie `summary`, a gdy go brak — DSL zdarzenia |
+
+- **chipsy statusu** (`Wszystkie · failed · planned · succeeded`) filtrują tę samą tabelę,
+- tabela ma standardowe tryby **Tabela / Panele / JSON**, licznik i `❚❚`/`✕`,
+- gdy magistrala nie odpowiada, sekcja pokazuje `offline` z powodem i podpowiedzią
+  (`heyasa-uribus-dispatcher`, port 18799) — **nie** pustą tabelę udającą zdrowie,
+- globalne szukanie ma kategorię **„Urubus (zdarzenia)”**, więc `?q=heyasa` pokazuje też
+  zdarzenia, w których ta nazwa występuje.
+
+API: `GET /api/uribus?limit=200` (`wellmanifest.portalhub/uribus/v1`), limit zawsze
+przycięty do 200; `limit=0` znaczy „domyślne okno”.
+
 ### Zużycie per usługa: CPU, RAM, dysk IO, GPU
 
 Każdy wiersz katalogu (i każda karta w panelach oraz w siatce) pokazuje, ile ta

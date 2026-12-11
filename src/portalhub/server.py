@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import bootcron, catalog, metrics, notify, resources, willmux
+from . import bootcron, catalog, metrics, notify, resources, uribus, willmux
 from .boot_page import BOOT_HTML
 from .integrations_page import INTEGRATIONS_HTML
 
@@ -1236,6 +1236,16 @@ class Handler(BaseHTTPRequestHandler):
                 "tokenSet": bool(os.environ.get("PORTALHUB_TOKEN")),
             }, ensure_ascii=False))
             return
+        if self.path.startswith("/api/uribus"):
+            parsed = urllib.parse.urlsplit(self.path)
+            query = urllib.parse.parse_qs(parsed.query)
+            try:
+                limit = int((query.get("limit") or ["200"])[0])
+            except ValueError:
+                limit = 200
+            self._send(200, "application/json",
+                       json.dumps(uribus.events(limit), ensure_ascii=False))
+            return
         if self.path.startswith("/api/services"):
             self._send(200, "application/json",
                        json.dumps(service_catalog(), ensure_ascii=False))
@@ -1770,6 +1780,8 @@ function render(){
     ['Usługi',svcAll.filter(p=>hit(p.name,p.family,p.port,p.process||'',p.container||'',p.categoryLabel)).map(p=>`<a href="${esc(p.url||'#')}" target="_blank" rel="noreferrer">${hl(p.name)}</a> <span class="meta">:${esc(p.port)} ${esc(p.categoryLabel)}</span>`)],
     ['VMs',vms.map(v=>`${hl(v.name)} <span class="meta">${esc(v.id)} · ${esc(v.state||'?')}</span>`)],
     ['Problemy',problems.map(p=>hl(p.problem))],
+    ['Urubus (zdarzenia)',((UB&&UB.events)||[]).filter(e2=>hit(e2.actor,e2.action,e2.summary,e2.kind,e2.status,e2.repository)).slice(0,40)
+      .map(e2=>`${hl(e2.actor)} <span class="meta">${esc(e2.status)} · ${esc(e2.action)}</span>`)],
     ['Subdomeny',(state.subdomains||[]).filter(r=>hit(r.name,r.ip)).map(r=>hl(r.name))],
     ['Timery',timerRows.map(t=>`<span class="meta">${hl(t.timer)}</span>`)],
     ['Top procesy',topRows.map(t=>`${hl(t.comm)} <span class="meta">${esc(t.cpu)}% CPU</span>`)],
@@ -1790,7 +1802,7 @@ function render(){
   document.getElementById('app').appendChild(ensureEl('resources'));
   mount('closed',closedCount?`<div class="links" style="margin:10px 0"><button onclick="dsRestore()">Pokaż zamknięte sekcje (${closedCount})</button><span class="meta">sekcje odświeżają się niezależnie; ⏸ zamraża jedną sekcję</span></div>`:'');
   mount('found',foundHtml);
-  mount('vms',vmHtml);mount('prob',probHtml);mount('svc',svcHtml);mount('sub',subHtml);
+  mount('vms',vmHtml);mount('prob',probHtml);mount('svc',svcHtml);mount('uribus',ubHtml());mount('sub',subHtml);
   mount('timers',timerHtml);mount('top',topHtml);
   mount('meta',`<div class="meta" style="margin-top:10px">${ur}${q?` · filtr aktywny: sekcje bez trafień są ukryte`:''}</div>`);
   document.getElementById('stamp').textContent='akt. '+state.generated_at;
@@ -1883,7 +1895,7 @@ async function load(force){if((PAUSED||!VISIBLE)&&!force){
   const st=document.getElementById('stamp');
   if(st)st.textContent=PAUSED?'wstrzymane (❚❚ Pauza)':'karta w tle — odświeżanie wstrzymane';
   return}
-  try{const r=await fetch('/api/state',{cache:'no-store'});state=await r.json();render();loadResources();loadChart();loadAlerts();loadCaps()}
+  try{const r=await fetch('/api/state',{cache:'no-store'});state=await r.json();render();loadResources();loadChart();loadAlerts();loadCaps();loadUribus()}
   catch(e){document.getElementById('stamp').textContent='błąd: '+e}}
 const qEl=document.getElementById('q');let qTimer=null;
 qEl.addEventListener('input',e=>{q=e.target.value.trim().toLowerCase();trace('search',q||'(puste)');
@@ -1997,6 +2009,32 @@ const icon=(name,cls)=>`<svg class="ic ${cls||''}" viewBox="0 0 16 16" aria-hidd
 const SVC_ICON={open:'open',restart:'restart',stop:'stop',start:'start','docker-restart':'docker','docker-stop':'docker','docker-start':'start',locate:'locate'};
 const SVC_LABEL={open:'otwórz stronę',restart:'restart jednostki',stop:'zatrzymaj jednostkę',start:'uruchom jednostkę','docker-restart':'restart kontenera','docker-stop':'zatrzymaj kontener','docker-start':'uruchom kontener',locate:'pokaż grupę zasobów'};
 function lbRank(p){if(!p.thumb||!p.thumb.key)return 3;const t=THUMBS[p.thumb.url]||{};const st=t.state||'missing';return st==='fresh'?0:(st==='stale'?1:2)}
+let UB=null;
+async function loadUribus(){try{const r=await fetch('/api/uribus?limit=200',{cache:'no-store'});UB=await r.json()}
+  catch(e){UB={available:false,error:String(e),events:[]}}}
+function dsStatus(key,st){DS[key]=Object.assign(DS[key]||{},{st:st});dsSave();LAST[key]=null;render()}
+function ubRows(){const st=(DS.uribus&&DS.uribus.st)||'';
+  return ((UB&&UB.events)||[]).filter(e=>(!st||e.status===st)&&
+    hit(e.actor,e.action,e.summary,e.kind,e.logType,e.status,e.repository,e.at,e.runId))}
+function ubHtml(){if(!UB)return '';
+  const all=(UB.events||[]),rows=ubRows(),sts=(UB.statuses||{});
+  if(!UB.available)return `<section class="ds"><div class="ds-head"><b>Urubus — zdarzenia</b>`+
+    `<span class="badge bad">offline</span><span class="meta">${esc(UB.uri||'')}</span></div><div class="ds-body">`+
+    `<div class="empty">brak połączenia z uribus: ${esc(UB.error||'')} — sprawdź heyasa-uribus-dispatcher i port 18799</div></div></section>`;
+  const chips=[{id:'',label:'Wszystkie',count:all.length}]
+    .concat(Object.keys(sts).sort().map(s=>({id:s,label:s,count:sts[s]})))
+    .map(c=>`<button class="mtab${((DS.uribus&&DS.uribus.st)||'')===c.id?' on':''}" onclick="dsStatus('uribus','${esc(c.id)}')">${esc(c.label)} ${c.count}</button>`).join('');
+  const cols=[
+    {key:'at',label:'Czas',html:r=>esc(String(r.at||'').replace('T',' ').slice(0,19))},
+    {key:'actor',label:'Aktor',html:r=>`${icon('shield')} ${esc(r.actor||'—')}`},
+    {key:'kind',label:'Typ',html:r=>`${esc(r.kind||'—')}${r.logType?' / '+esc(r.logType):''}<div class="meta">${esc(r.eventSchema||'')}</div>`},
+    {key:'status',label:'Status',html:r=>`<span class="dot ${r.status==='failed'?'bad':(r.status==='succeeded'?'ok':'warn')}"></span> ${esc(r.status||'?')}`},
+    {key:'action',label:'Cel',html:r=>esc(r.action||'—')},
+    {key:'repository',label:'Repozytorium',html:r=>r.repository?esc(r.repository):'<span class="meta">—</span>'},
+    {key:'summary',label:'Podsumowanie',html:r=>`<span class="meta">${esc(String(r.summary||'').slice(0,140))}</span>`}];
+  return dsRender('uribus',`Urubus — ${rows.length} z ${all.length} ostatnich zdarzeń`,rows,cols,
+    {toolbar:`<div class="links" style="margin:0 0 8px">${chips}<span class="meta" style="margin-left:10px">${esc(UB.uri||'')} · limit ${esc(String(UB.limit))} · najnowsze pierwsze</span></div>`,
+     status:{cls:(sts.failed?'bad':'ok'),text:`${all.length} zdarzeń${sts.failed?' · '+sts.failed+' failed':''}`}}) }
 function galleryItems(){const cat=(DS.svc&&DS.svc.cat)||'';
   const rows=((state&&state.services&&state.services.rows)||[]).filter(r=>!cat||(cat==='problems'?['warn','bad'].includes(dot(r.probe||{})):r.category===cat));
   const items=rows.filter(r=>!q||hit(r.name,r.family,r.port,r.process||'',r.container||'',r.categoryLabel));
