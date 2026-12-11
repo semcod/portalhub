@@ -2,12 +2,24 @@
 (function () {
   const KEY = 'wellmanifest.ecoMenu';
   const HOST_ICONS = { heyasa:'H', personauth:'P', lockerless:'L', tellmesh:'T', oqllm:'Q', cybermysz:'C' };
+  const ICON_PATHS = {
+    heyasa:'M12 2l8 5v10l-8 5-8-5V7z',
+    personauth:'M8 11a3 3 0 100-6 3 3 0 000 6zM3 20a5 5 0 0110 0M17 8l3 3-3 3M20 11h-5',
+    lockerless:'M6 11h12v9H6zM9 11V8a3 3 0 016 0v3',
+    tellmesh:'M5 5h4v4H5zM15 15h4v4h-4zM15 5h4v4h-4zM9 7l6 10',
+    oqllm:'M4 5h16v10H8l-4 4zM8 10h8M8 13h5',
+    cybermysz:'M8 3h8v18H8zM12 3v7M8 10h8'
+  };
   const safePath = p => p && /^[MmLlHhVvCcSsQqTtAaZz0-9.,\s-]+$/.test(p) ? p : null;
+  const pathFor = href => {
+    try { const h = new URL(href, location.href).hostname; for (const k of Object.keys(ICON_PATHS)) if (h.includes(k)) return ICON_PATHS[k]; } catch {}
+    return null;
+  };
   const iconFor = (href, explicit) => {
     if (explicit) return explicit;
     try { const h = new URL(href, location.href).hostname.replace(/^www\./, '').split('.')[0]; return HOST_ICONS[h] || h.slice(0,1).toUpperCase(); } catch { return '?'; }
   };
-  const svg = (ch, path) => path ? `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="${path}" fill="currentColor"/></svg>` : `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6"/><text x="12" y="16" text-anchor="middle" font-size="10" font-weight="700" fill="currentColor" font-family="system-ui">${ch}</text></svg>`;
+  const svg = (ch, path) => path ? `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="${path}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>` : `<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10" fill="none" stroke="currentColor" stroke-width="1.6"/><text x="12" y="16" text-anchor="middle" font-size="10" font-weight="700" fill="currentColor" font-family="system-ui">${ch}</text></svg>`;
   const CSS = `
   nav.eco-menu{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;padding:.25rem .5rem}
   nav.eco-menu>a{display:inline-flex;align-items:center;gap:.42rem;padding:.3rem .55rem;border-radius:8px;text-decoration:none;color:inherit;white-space:nowrap}
@@ -54,7 +66,7 @@
     nav.querySelectorAll('a').forEach(a => {
       if (a.querySelector('.eco-icon')) return;
       const text = a.textContent.trim(); if (!text) return;
-      const icon = document.createElement('span'); icon.className='eco-icon'; icon.innerHTML = svg(iconFor(a.href, a.dataset.ecoIcon), safePath(a.dataset.ecoSvg));
+      const icon = document.createElement('span'); icon.className='eco-icon'; icon.innerHTML = svg(iconFor(a.href, a.dataset.ecoIcon), safePath(a.dataset.ecoSvg) || pathFor(a.href));
       a.insertBefore(icon, a.firstChild);
       if (!a.querySelector('.eco-label')) { const label=document.createElement('span'); label.className='eco-label'; label.textContent=text; a.textContent=''; a.append(icon,label); }
       a.title = a.title || a.getAttribute('aria-label') || text;
@@ -75,5 +87,10 @@
   }
   function boot(){ document.querySelectorAll('nav.heyasa-eco,nav[data-eco-menu]').forEach(setup); }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
-  window.EcoMenu = { setup: boot, key: KEY };
+  function applyPrefs(nav, nextOrientation, nextLabels){
+    if (nextOrientation) { nav.dataset.ecoOrientation = nextOrientation === 'left' ? 'left' : 'top'; document.body.classList.toggle('eco-left', nav.dataset.ecoOrientation === 'left'); prefs.orientation = nav.dataset.ecoOrientation; }
+    if (nextLabels) { nav.dataset.ecoLabels = nextLabels === 'hidden' ? 'hidden' : 'visible'; prefs.labels = nav.dataset.ecoLabels; }
+    save(prefs); syncLinks(nav);
+  }
+  window.EcoMenu = { setup: boot, key: KEY, set: opts => document.querySelectorAll('nav.heyasa-eco,nav[data-eco-menu]').forEach(nav => applyPrefs(nav, opts.orientation, opts.labels)) };
 })();
