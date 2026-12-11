@@ -538,3 +538,34 @@ def test_a_grid_link_names_a_card_the_grid_cannot_show():
     assert "GRID.missing=focusNow&&!items.some(p=>String(p.port)===focusNow)?focusNow:null" in html
     assert "karta #${esc(GRID.missing)} nie występuje w tej siatce" in html
     assert "pokaż wszystkie usługi" in html
+
+
+def test_actions_run_immediately_with_a_five_second_undo():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    # a single service action no longer asks: the click is the confirmation
+    assert "if(action!=='open'){const verb=names[action]||action;" not in html
+    assert "Czy ' + verb" not in html
+    # a toast with a five second undo is the safety net instead
+    assert 'id="toast"' in html and 'class="toast"' in html
+    assert "const UNDO={inverse:{" in html
+    assert "UNDO.deadline=Date.now()+5000" in html
+    assert "cofnij ${esc(opts.undo.action)} (5)" in html
+    assert "async function toastUndo()" in html
+    for pair in ("stop:'start'", "start:'stop'", "'docker-stop':'docker-start'", "'docker-start':'docker-stop'"):
+        assert pair in html, pair
+    # bulk stop is one toast with a bulk undo, also without a dialog
+    assert "toast(`zatrzymano ${done.length} z ${sel.length}`" in html
+    assert "undo:done.length?{list:done,action:'stop'}:null" in html
+    # VM buttons report through the toast too
+    assert "toast('vm '+action+' '+id" in html
+
+
+def test_only_the_irreversible_bulk_release_still_asks():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    dialogs = [line for line in html.splitlines() if 'confirm(' in line]
+    assert len(dialogs) == 1, dialogs
+    assert 'Zatrzymać ' in dialogs[0] and 'grup' in dialogs[0]

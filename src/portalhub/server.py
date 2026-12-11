@@ -1513,6 +1513,13 @@ svg.ic.big{width:34px;height:34px;margin:0 0 6px}
 .lb-card.wide{grid-column:1/-1}
 .lb-card img{display:block;width:100%;height:auto;max-height:46vh;object-fit:cover;object-position:top left;background:#0f1620;cursor:zoom-out}
 .lb-card.wide img{max-height:72vh;cursor:zoom-in}
+.toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%) translateY(24px);opacity:0;pointer-events:none;display:flex;gap:10px;align-items:center;background:#121923;border:1px solid var(--line);border-radius:10px;padding:10px 14px;font-size:13px;box-shadow:0 10px 28px #000a;transition:opacity .15s,transform .15s;z-index:70;max-width:92vw}
+.toast.on{opacity:1;transform:translateX(-50%) translateY(0);pointer-events:auto}
+.toast.ok{border-color:var(--ok)}.toast.bad{border-color:var(--bad)}
+.toast-text{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.toast-undo{border:1px solid var(--warn);color:var(--warn);background:#161b22;border-radius:7px;padding:3px 9px;font-size:12px;cursor:pointer;white-space:nowrap}
+.toast-undo:hover{background:#241a00}
+.toast-x{background:none;border:0;color:var(--dim);cursor:pointer;font-size:13px}
 .lb-port{position:absolute;top:6px;right:8px;font-size:10px;color:var(--dim);background:#0b0f14cc;border:1px solid var(--line);border-radius:5px;padding:1px 5px;opacity:0;transition:opacity .12s}
 .lb-card{position:relative}
 .lb-card:hover .lb-port{opacity:1}
@@ -1595,6 +1602,7 @@ td details a{margin-right:4px}footer{color:var(--dim);font-size:11px;text-align:
   <div class="lb-selbar" id="lb-sel"></div>
   <div class="lb-grid" id="lb-grid"></div>
 </div>
+<div id="toast" class="toast"></div>
 <footer>tylko odczyt · <span id="cadence">auto-odświeżanie 10 s</span> · próbki zasobów 10 s / okno 3 min · miniatury 10 min · Portal Hub 1.0<br>
 <span id="trace" class="meta" title="Ostatnia akcja — trafia też do ?act=&amp;arg= w adresie">brak akcji</span></footer>
 <script>
@@ -1852,7 +1860,10 @@ const pzBtn=document.getElementById('pause');
 pzBtn.classList.toggle('on',PAUSED);pzBtn.textContent=PAUSED?'▶ Wznów':'❚❚ Pauza';
 pzBtn.addEventListener('click',()=>setPaused(!PAUSED));
 document.getElementById('refresh').addEventListener('click',()=>{trace('refresh','');load(true)});
-async function vmAction(id,action){if(!confirm('Wykonać '+action+' na '+id+'?'))return;try{const r=await fetch('/api/vms/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,action})});const j=await r.json();alert(JSON.stringify(j));load()}catch(e){alert('błąd: '+e)}}
+async function vmAction(id,action){trace('vm:'+action,id);
+  try{const r=await fetch('/api/vms/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,action})});
+    const j=await r.json();toast('vm '+action+' '+id+(j.ok?'':' — '+(j.error||'blad')),{cls:j.ok?'ok':'bad'});load()}
+  catch(e){toast('blad: '+e,{cls:'bad'})}}
 let RES=null;
 const DS={};
 try{Object.assign(DS,JSON.parse(localStorage.getItem('ph.ds')||'{}'))}catch(e){}
@@ -1888,23 +1899,45 @@ function readUrl(){try{const prm=new URLSearchParams(location.search);
   if(grid)GRID.focus=grid;
   paintTrace()}catch(e){}}
 readUrl();
+const UNDO={inverse:{stop:'start',start:'stop','docker-stop':'docker-start','docker-start':'docker-stop',restart:'restart','docker-restart':'docker-restart'},timer:null,pending:null};
+function toast(text,opts){opts=opts||{};const el=document.getElementById('toast');if(!el)return;
+  clearTimeout(UNDO.timer);
+  const undo=(opts.undo&&UNDO.inverse[opts.undo.action])
+    ?`<button class="toast-undo" onclick="toastUndo()">cofnij ${esc(opts.undo.action)} (5)</button>`:'';
+  el.className='toast on '+(opts.cls||'');
+  el.innerHTML=`<span class="toast-text">${esc(text)}</span>${undo}<button class="toast-x" title="Zamknij" onclick="toastHide()">✕</button>`;
+  UNDO.pending=opts.undo||null;UNDO.deadline=Date.now()+5000;
+  const tick=()=>{const left=Math.ceil((UNDO.deadline-Date.now())/1000);const b=el.querySelector('.toast-undo');
+    if(left>0){if(b)b.textContent=`cofnij ${opts.undo.action} (${left})`;UNDO.timer=setTimeout(tick,250)}
+    else toastHide()};
+  UNDO.timer=opts.undo?setTimeout(tick,250):setTimeout(()=>toastHide(),5000)}
+function toastHide(){clearTimeout(UNDO.timer);const el=document.getElementById('toast');
+  if(el){el.className='toast';el.innerHTML=''}UNDO.pending=null}
+async function toastUndo(){const p=UNDO.pending;if(!p)return;toastHide();
+  const inverse=UNDO.inverse[p.action];if(!inverse)return;
+  trace('undo',p.port+':'+inverse);
+  try{const r=await fetch('/api/services/action',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({port:p.port,action:inverse,confirm:true})});
+    const j=await r.json();
+    toast(j.ok?`przywrocono: ${inverse} #${p.port} ${p.name||''}`:`nie udalo sie cofnac: ${j.code||''} ${j.error||''}`,{cls:j.ok?'ok':'bad'});
+    await load();if(document.getElementById('lb').classList.contains('on'))drawGallery()
+  }catch(e){toast('blad cofania: '+e,{cls:'bad'})}}
 function dsCat(key,cat){trace('filter',key+':'+(cat||'all'));DS[key]=Object.assign(DS[key]||{},{cat:cat});dsSave();LAST[key]=null;syncUrl();render()}
 function dsGroup(key,group){trace('group',group);DS[key]=Object.assign(DS[key]||{},{group:group});dsSave();LAST[key]=null;syncUrl();render()}
-async function svcAction(port,action){trace('svc:'+action,String(port));const names={restart:'restart',stop:'zatrzymać',start:'uruchomić','docker-restart':'zrestartować kontener','docker-stop':'zatrzymać kontener',locate:'pokazać grupę zasobów'};
-  if(action!=='open'){const verb=names[action]||action;
-    if(!confirm('Czy '+verb+' usługę na porcie '+port+'?'))return}
+async function svcAction(port,action){trace('svc:'+action,String(port));
+  // the click IS the confirmation; the five second undo is the safety net
   try{const r=await fetch('/api/services/action',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({port:port,action:action,confirm:true})});
     const j=await r.json();
-    if(action==='open'&&j.url){window.open(j.url,'_blank','noreferrer');return}
-    if(action==='locate'){if(j.ok){openResourcesGroup(j.group)}else{alert(j.error||'nie znaleziono grupy')}return}
-    if(!j.ok){const hint=(j.code==='PORTALHUB-CONTROL-001')
-      ?'\n\nTa akcja wymaga hosta: otwórz http://127.0.0.1:18880/ albo ustaw PORTALHUB_TOKEN i podaj go w nagłówku X-Portalhub-Token.'
-      :'';
-      alert((j.code?j.code+': ':'błąd: ')+(j.error||'odmowa')+hint)}
-    else alert('ok: '+(j.unit||j.container||j.action||''));
-    await load()
-  }catch(e){alert('błąd: '+e)}}
+    if(action==='open'){if(j.url)window.open(j.url,'_blank','noreferrer');return}
+    if(action==='locate'){if(j.ok)openResourcesGroup(j.group);else toast(j.code?j.code+': '+(j.error||'brak grupy'):'brak grupy',{cls:'bad'});return}
+    if(!j.ok){
+      const hint=(j.code==='PORTALHUB-CONTROL-001')
+        ?' — ta akcja wymaga hosta (127.0.0.1:18880) albo naglowka X-Portalhub-Token':'';
+      toast((j.code?j.code+': ':'blad: ')+(j.error||'odmowa')+hint,{cls:'bad'});return}
+    toast(`wykonano: ${action} #${port} ${j.unit||j.container||''}`,{cls:'ok',undo:{port:port,action:action,name:j.unit||j.container||''}});
+    await load();if(document.getElementById('lb').classList.contains('on'))drawGallery()
+  }catch(e){toast('blad: '+e,{cls:'bad'})}}
 function openResourcesGroup(id){if(!id)return;const el=document.getElementById('ds-res');if(!el)return;
   el.scrollIntoView({block:'start'});el.querySelectorAll('.rsel').forEach(c=>{c.checked=c.value===id});
   if(!document.getElementById('ds-res'))return}
@@ -1988,11 +2021,14 @@ function paintSelBar(){const bar=document.getElementById('lb-sel');if(!bar)retur
     <button class="lbb" onclick="lbClearSel()">${icon('close')}<span>wyczyść</span></button>`:'<span class="meta">nic nie zaznaczono — kwadrat z prawej strony karty zaznacza usługę do akcji zbiorczej</span>';}
 function lbClearSel(){DS.sel=[];dsSave();trace('select-clear','');drawGallery()}
 async function lbStopSelected(){const sel=(DS.sel||[]).slice();if(!sel.length)return;
-  if(!confirm('Zatrzymać '+sel.length+' usług?\n'+sel.join(', ')))return;
   trace('stop-selected',sel.join(','));
-  for(const port of sel){try{await fetch('/api/services/action',{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({port:port,action:'stop',confirm:true})})}catch(e){}}
-  DS.sel=[];dsSave();await load();drawGallery()}
+  const done=[];
+  for(const port of sel){try{const r=await fetch('/api/services/action',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({port:port,action:'stop',confirm:true})});const j=await r.json();
+    if(j.ok)done.push({port:port,action:'stop'})}catch(e){}}
+  DS.sel=[];dsSave();await load();drawGallery();
+  toast(`zatrzymano ${done.length} z ${sel.length}`,{cls:done.length===sel.length?'ok':'bad',
+    undo:done.length?{list:done,action:'stop'}:null})}
 function lbFail(img){img.removeAttribute('onerror');const url=img.getAttribute('data-url')||'';
   img.outerHTML=`<div class="empty" style="padding:18px 10px">brak miniatury dla ${esc(url)}<br><button class="thumb-ask" onclick="lbAsk('${esc(url)}')">▣ pobierz podgląd</button></div>`;}
 function lbAsk(url){trace('thumb',url);THUMB_ASKED[url]=0;thumbCapture(url);setTimeout(()=>{thumbRefresh().then(()=>drawGallery())},7000)}

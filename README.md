@@ -289,6 +289,27 @@ Zachowanie przy aktywnym filtrze:
   kilka osobnych tabel,
 - `Esc` czyści filtr, `/` ustawia fokus w polu szukania.
 
+### Akcje bez pytania + 5 sekund na cofnięcie
+
+Kliknięcie akcji **wykonuje ją od razu** — nie ma okna „Czy na pewno?”. Zamiast
+tego na dole pojawia się pasek na **5 sekund** z przyciskiem cofnięcia i licznikiem:
+
+```
+wykonano: docker-start #6083 llm-account-hub-softreck      [cofnij docker-start (4)]  ✕
+```
+
+- mapowanie odwrotności: `stop ↔ start`, `docker-stop ↔ docker-start`,
+  `restart ↔ restart`, `docker-restart ↔ docker-restart`,
+- akcja zbiorcza (zaznaczone karty) daje **jeden pasek z cofnięciem dla całej listy**:
+  `zatrzymano 3 z 3` → `cofnij stop (5)` uruchamia z powrotem te, które się udało,
+- `locate`/`open` nie mają odwrotności — pasek tylko informuje o wyniku,
+- `Esc` zamyka pasek, ✕ też; po 5 s znika sam,
+- przycisk VM (`willmux`) działa tak samo — bez dialogu, wynik w pasku.
+
+Jedyny wyjątek to **`Zwolnij zaznaczone`** w sekcji „Zwalnianie zasobów”:
+to zabija procesy (bezpowrotnie), więc tam potwierdzenie zostaje.
+Każda akcja nadal trafia do URL (`act`/`arg`) i do stopki, więc można ją odtworzyć.
+
 ### Linki do widoku (deep links)
 
 Filtry są zapisane w adresie, więc widok można dodać do zakładek i wysłać komuś:
