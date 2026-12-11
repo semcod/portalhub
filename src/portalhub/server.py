@@ -1030,17 +1030,18 @@ function renderResources(){const el=document.getElementById('resources');if(!el)
   const gs=RES.groups||[],sw=RES.swap||{},pl=RES.plan||{};
   const IMP={keep:['nie ruszać','bad'],'release-first':['do zwolnienia','ok'],optional:['opcjonalna','warn'],unknown:['brak pomiaru','']};
   const rows=gs.map(g=>{const imp=IMP[g.importance]||['—',''];
-    return `<tr><td><input type="checkbox" class="rsel" value="${esc(g.id)}" ${g.protected?'disabled':''} ${g.importance==='release-first'?'checked':''}></td><td>${esc(g.name)}<div class="meta">${esc(g.guidance||'')}</div></td><td>${esc(g.priority)}</td><td>${g.swapMiB?g.swapMiB+' MiB':'—'}</td><td><span class="dot ${imp[1]}" title="${esc(g.guidance||'')}"></span> ${esc(imp[0])}</td></tr>`}).join('');
+    return `<tr data-recommended="${g.importance==='release-first'?1:0}"><td><input type="checkbox" class="rsel" value="${esc(g.id)}" ${g.protected?'disabled':''} ></td><td>${esc(g.name)}<div class="meta">${esc(g.guidance||'')}</div></td><td>${esc(g.priority)}</td><td>${g.swapMiB?g.swapMiB+' MiB':'—'}</td><td><span class="dot ${imp[1]}" title="${esc(g.guidance||'')}"></span> ${esc(imp[0])}</td></tr>`}).join('');
   el.innerHTML=`<h2>Zwalnianie zasobów — swap ${sw.swapPercent??'?'}%, cel ${pl.targetSwapPercent??'?'}%</h2>
     <div class="meta">plan: ${pl.plannedSwapMiB??0} MiB z ${(pl.steps||[]).length} grup, od priorytetu ${esc(pl.priorityFloor||'')} w dół</div>
     <table><tr><th><input type="checkbox" id="rall"></th><th>Grupa i uzasadnienie</th><th>Priorytet</th><th>Swap</th><th>Istotność</th></tr>${rows||'<tr><td colspan="5" class="empty">brak grup</td></tr>'}</table>
-    <div class="links" style="margin-top:8px"><button onclick="releaseSelected()">Zwolnij zaznaczone</button> <button onclick="loadResources()">Odśwież</button></div>`;
+    <div class="links" style="margin-top:8px"><button onclick="selectRecommended()">Zaznacz zalecane (${gs.filter(g=>g.importance==='release-first').length})</button> <button onclick="releaseSelected()">Zwolnij zaznaczone</button> <button onclick="loadResources()">Odśwież</button></div>`;
   const all=document.getElementById('rall');if(all)all.onchange=()=>document.querySelectorAll('.rsel').forEach(c=>{if(!c.disabled)c.checked=all.checked});}
+function selectRecommended(){document.querySelectorAll('.rsel').forEach(c=>{const row=c.closest('tr');c.checked=!!(row&&row.dataset.recommended==='1')})}
 async function releaseSelected(){const ids=[...document.querySelectorAll('.rsel:checked')].map(c=>c.value);
   if(!ids.length){alert('Zaznacz grupy do zwolnienia');return}
-  if(!confirm('Zatrzymać '+ids.length+' grup?\n'+ids.join('\n')))return;
+  if(!confirm('Zatrzymać '+ids.length+' grup?\\n'+ids.join('\\n')))return;
   try{const r=await fetch('/api/resources/release',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ids,confirm:true})});const j=await r.json();
-    alert((j.released||[]).map(x=>x.id+' → '+(x.ok?'ok':x.error)).join('\n')||j.error||'brak zmian');load()}catch(e){alert('błąd: '+e)}}
+    alert((j.released||[]).map(x=>x.id+' → '+(x.ok?'ok':x.error)).join('\\n')||j.error||'brak zmian');load()}catch(e){alert('błąd: '+e)}}
 load();setInterval(load,10000);
 </script></body></html>
 """

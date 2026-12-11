@@ -139,3 +139,21 @@ def test_plan_skips_a_group_that_is_working_right_now():
     plan = resources.plan(groups, current_swap_percent=90.0, target_swap_percent=85.0, swap_total_gib=40.0)
     assert [step["name"] for step in plan["steps"]] == ["idle.service"]
     assert plan["steps"][0]["importance"] == "release-first"
+
+
+def test_index_html_script_parses():
+    """A real newline inside a JS string blanked the whole page once."""
+    import re
+
+    from portalhub import server
+
+    scripts = re.findall(r"<script>(.*?)</script>", server.INDEX_HTML, re.S)
+    assert scripts, "index page has no script block"
+    for script in scripts:
+        # A single-quoted JS string may never be split across lines: one stray
+        # newline broke the whole script and the page rendered blank.
+        for number, line in enumerate(script.splitlines(), 1):
+            assert line.count("'") % 2 == 0, (
+                f"unterminated single quote at script line {number}: {line[:80]}"
+            )
+        assert "join('\\n')" in script, "the multi-line confirm/alert escapes must survive Python"
