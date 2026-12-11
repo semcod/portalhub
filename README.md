@@ -86,6 +86,22 @@ Cel swapu: `PORTALHUB_SWAP_TARGET` (domyślnie 80%).
 | **A2A** | przez `urirun` | ten sam rejestr → `urirun-connector-a2a` (Agent Card z `/routes`) |
 | **gRPC** | brak | nie ma go w tym stacku (ani w `urirun-connectors`, ani w standardach `wellmanifest/nl-*`) |
 
+### Sekcje danych: Tabela / Panele / JSON + zamykanie
+
+Każdy zbiór danych (zasoby, portale UI/API/sterowanie, VM, problemy, porty TCP,
+subdomeny, timery, top procesy) jest sekcją `section.ds` z jednym nagłówkiem:
+**tytuł · licznik rekordów · status · przełącznik trybu · ✕**.
+
+- **Tabela** — sortowanie po nagłówku, pasek Kopiuj/JSON/TSV, nagłówek w `<thead>`
+  (nie miesza się z danymi przy sortowaniu),
+- **Panele** — karty z tymi samymi polami,
+- **JSON** — surowy zestaw rekordów (do skopiowania lub porównania),
+- **✕** zamyka sekcję, a przycisk „Pokaż zamknięte sekcje (N)” ją przywraca.
+
+Wybór trybu i stan zamknięcia trwają w `localStorage` (`ph.ds`), więc przetrwają
+odświeżenie. Status sekcji jest policzalny: portale pokazują liczbę bez
+odpowiedzi, VM liczbę `running`, problemy liczbę awarii, zasoby próg swapu.
+
 ### Wykres i eksport tabel
 
 Pod kaflami jest **jeden wykres z ostatniej minuty**: CPU, RAM, swap i GPU w skali

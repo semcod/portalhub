@@ -1065,6 +1065,20 @@ table.dt th{cursor:pointer;user-select:none}
 table.dt th:hover{color:var(--acc)}
 .chartwrap svg{display:block;width:100%;height:auto}
 .chartlegend{display:flex;gap:14px;flex-wrap:wrap;margin-top:6px;font-size:12px}
+.ds{border:1px solid var(--line);border-radius:10px;margin:14px 0;background:var(--panel)}
+.ds-head{display:flex;gap:10px;align-items:center;padding:10px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.ds-head b{font-size:15px}
+.ds-actions{margin-left:auto;display:flex;gap:6px;align-items:center}
+.ds-body{padding:10px 12px}
+.ds-body table{margin:0}
+.ds-json{margin:0;max-height:420px;overflow:auto;background:#0f1620;border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12px}
+.badge{background:#1b2634;border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:11px;color:var(--dim)}
+.badge.ok{color:var(--ok);border-color:var(--ok)}
+.badge.warn{color:var(--warn);border-color:var(--warn)}
+.badge.bad{color:var(--bad);border-color:var(--bad)}
+.mtab{font-size:12px;padding:4px 9px}
+.mtab.on{border-color:var(--acc);color:var(--acc)}
+.ds-head .x{padding:2px 8px;line-height:1.2}
 .card .ttl{color:var(--dim);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chip{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:11px;color:var(--dim);margin-right:4px}
 .chip.lan{color:#7ee787;border-color:#1d4228}.chip.tls{color:#d2a8ff;border-color:#3a2a4d}.chip.dock{color:#79c0ff;border-color:#1f3a55}
@@ -1121,35 +1135,63 @@ function render(){
   if((load.per_cpu??0)>2)alerts.push('Load > 2/CPU');
   if((psi.memory?.avg10??0)>10)alerts.push('PSI memory avg10 > 10%');
   const alertHtml=alerts.length?alerts.map(a=>`<div class="alert">${esc(a)}</div>`).join(''):'<div class="alert good">Brak alarmów hosta</div>';
-  const problems=[...(s.failed||[]).map(u=>`failed: ${u}`),...(s.restart_loops||[]).map(l=>`restart loop: ${l.unit} (${l.restarts}×, ${l.scope})`)];
+  const problems=[...(s.failed||[]).map(u=>({problem:'failed: '+u})),
+    ...(s.restart_loops||[]).map(l=>({problem:`restart loop: ${l.unit} (${l.restarts}×, ${l.scope})`}))];
   const portals=(state.portals||[]).filter(p=>!q||((p.name+' '+p.port+' '+((p.probe||{}).title||'')).toLowerCase().includes(q)));
-  const groups={ui:'Portale (UI)',api:'API i usługi',ctl:'Sterowanie'};
-  let portalHtml='';
-  for(const [k,label] of Object.entries(groups)){const rows=portals.filter(p=>p.kind===k); if(rows.length)portalHtml+=`<h2>${esc(label)} (${rows.length})</h2><div class="grid">${rows.map(card).join('')}</div>`}
-  const svcRows=(state.portals||[]).filter(p=>p.kind==='svc' && (!q||((p.name+' '+p.port+' '+(p.container||'')+' '+(p.process||'')).toLowerCase().includes(q))));
-  const svcHtml=svcRows.length?`<details><summary>Wszystkie pozostałe porty TCP (${svcRows.length})</summary><table><tr><th>Port</th><th>Nazwa</th><th>Proces / kontener</th><th>Dostęp</th></tr>${svcRows.map(p=>`<tr><td>${p.port}</td><td>${esc(p.name)}</td><td class="meta">${esc(p.container||p.process||'—')}</td><td class="meta">${p.lan?'LAN':'loopback'}</td></tr>`).join('')}</table></details>`:'';
-  const subs=(state.subdomains||[]).filter(r=>!r.name.includes('*')&&(!q||r.name.toLowerCase().includes(q))).slice(0,120);
-  const subHtml=subs.length?`<details open><summary>Subdomeny i nazwy lokalne (${subs.length})</summary><table><tr><th>Nazwa</th><th>IP</th><th>Status</th><th>Otwórz</th></tr>${subs.map(r=>`<tr><td>${esc(r.name)}</td><td class="meta">${esc(r.ip)}</td><td><span class="dot ${dot(r.probe)}"></span> ${r.probe&&r.probe.status?('HTTP '+r.probe.status):'—'}</td><td><a href="http://${esc(r.name)}/" target="_blank">http</a> · <a href="https://${esc(r.name)}/" target="_blank">https</a></td></tr>`).join('')}</table></details>`:'';
+  const stateCell=r=>`<span class="dot ${r.dot}"></span> ${esc(r.state)}`;
+  const portalCols=[{key:'name',label:'Nazwa'},{key:'port',label:'Port'},{key:'title',label:'Tytuł'},
+    {key:'state',label:'Status',html:stateCell},{key:'links',label:'Otwórz',html:r=>r.links}];
+  const portalRow=p=>{const pr=p.probe||{};return {name:p.name,port:p.port,title:pr.title||'',dot:dot(pr),
+    state:pr.status?('HTTP '+pr.status):(pr.error||(p.kind==='svc'?'TCP':'brak odpowiedzi HTTP')),
+    links:(p.urls||[]).map(u=>`<a href="${esc(u.url)}" target="_blank" rel="noreferrer">${esc(u.label)}</a>`).join(' ')}};
+  const portalSets=[['pui','Portale (UI)','ui'],['papi','API i usługi','api'],['pctl','Sterowanie','ctl']]
+    .map(([key,title,kind])=>{const rows=portals.filter(p=>p.kind===kind).map(portalRow);
+      const bad=rows.filter(r=>r.dot==='bad').length;
+      return dsRender(key,title,rows,portalCols,bad
+        ?{status:{cls:'bad',text:bad+' bez odpowiedzi'}}
+        :{status:{cls:'ok',text:'wszystkie odpowiadają'}})}).join('');
+  const svcRows=(state.portals||[]).filter(p=>p.kind==='svc'&&(!q||((p.name+' '+p.port+' '+(p.container||'')+' '+(p.process||'')).toLowerCase().includes(q))))
+    .map(p=>({port:p.port,name:p.name,proc:p.container||p.process||'—',access:p.lan?'LAN':'loopback'}));
+  const svcHtml=dsRender('svc','Pozostałe porty TCP',svcRows,
+    [{key:'port',label:'Port'},{key:'name',label:'Nazwa'},{key:'proc',label:'Proces / kontener'},{key:'access',label:'Dostęp'}],
+    {mode:'panels'});
+  const subs=(state.subdomains||[]).filter(r=>!r.name.includes('*')&&(!q||r.name.toLowerCase().includes(q))).slice(0,120)
+    .map(r=>({name:r.name,ip:r.ip,dot:dot(r.probe),state:r.probe&&r.probe.status?('HTTP '+r.probe.status):'—',
+      links:`<a href="http://${esc(r.name)}/" target="_blank">http</a> · <a href="https://${esc(r.name)}/" target="_blank">https</a>`}));
+  const subHtml=dsRender('sub','Subdomeny i nazwy lokalne',subs,
+    [{key:'name',label:'Nazwa'},{key:'ip',label:'IP'},{key:'state',label:'Status',html:stateCell},{key:'links',label:'Otwórz',html:r=>r.links}]);
   const vms=(state.vms&&state.vms.items)||[];
   const vmErr=state.vms&&state.vms.error?`<div class="alert">willmux: ${esc(state.vms.error)}</div>`:'';
-  const vmRows=vms.map(v=>{const acts=(v.actions||[]).map(a=>`<button class="vmbtn" onclick="vmAction('${esc(v.id)}','${esc(a)}')">${esc(a)}</button>`).join(' ');
-    return `<tr><td><b>${esc(v.name)}</b><div class="meta">${esc(v.id)}</div></td><td class="meta">${esc(v.kind)}${v.role?' / '+esc(v.role):''}</td><td><span class="dot ${v.state==='running'?'ok':'idle'}"></span> ${esc(v.state||'?')}<div class="meta">${esc(v.status_detail||'')}</div></td><td class="meta">${esc(v.cpu_pct||'—')} · ${esc(v.mem_usage||'—')}</td><td>${acts}</td><td>${v.novnc_url?`<a href="${esc(v.novnc_url)}" target="_blank" rel="noreferrer">VNC</a>`:''}</td></tr>`}).join('');
-  const vmHtml=`<h2>VMs (willmux: ${vms.length})</h2><div class="links" style="margin-bottom:8px"><a href="https://127.0.0.1:7070/vms?session=vms" target="_blank" rel="noreferrer">otwórz /vms w willmux</a></div>${vmErr}${vms.length?`<table><tr><th>VM</th><th>Typ</th><th>Stan</th><th>CPU / RAM</th><th>Akcje</th><th>Podgląd</th></tr>${vmRows}</table>`:'<div class="empty">brak danych VMs</div>'}`;
-  const timers=(s.timers||[]).map(t=>t.raw).join('\n');
-  const top=(s.top||[]).map(t=>`<tr><td>${esc(t.comm)}</td><td>${esc(t.cpu)}%</td><td>${esc(t.mem)}%</td></tr>`).join('');
+  const vmActions=r=>(r.actions||[]).map(a=>`<button class="vmbtn" onclick="vmAction('${esc(r.id)}','${esc(a)}')">${esc(a)}</button>`).join(' ');
+  const vmHtml=vmErr+dsRender('vms','VMs (willmux)',vms,
+    [{key:'name',label:'VM',html:r=>`<b>${esc(r.name)}</b><div class="meta">${esc(r.id)}</div>`},
+     {key:'kind',label:'Typ'},
+     {key:'state',label:'Stan',html:r=>`<span class="dot ${r.state==='running'?'ok':'idle'}"></span> ${esc(r.state||'?')}<div class="meta">${esc(r.status_detail||'')}</div>`},
+     {key:'cpu',label:'CPU / RAM',html:r=>esc((r.cpu_pct||'—')+' · '+(r.mem_usage||'—'))},
+     {key:'vnc',label:'Podgląd',html:r=>(r.novnc_url?`<a href="${esc(r.novnc_url)}" target="_blank" rel="noreferrer">VNC</a>`:'')}],
+    {actions:vmActions,status:vms.length?{cls:'ok',text:vms.filter(v=>v.state==='running').length+' running'}:{text:'brak danych'}});
+  const probHtml=dsRender('prob','Problemy',problems,[{key:'problem',label:'Problem'}],
+    problems.length?{status:{cls:'bad',text:problems.length+' problemów'}}:{status:{cls:'ok',text:'brak'}});
+  const timerRows=(s.timers||[]).map(t=>({timer:t.raw}));
+  const timerHtml=dsRender('timers','Timery user (najbliższe)',timerRows,[{key:'timer',label:'Timer'}],{mode:'json'});
+  const topRows=(s.top||[]).map(t=>({comm:t.comm,cpu:t.cpu,mem:t.mem}));
+  const topHtml=dsRender('top','Top procesy (CPU)',topRows,
+    [{key:'comm',label:'Proces'},{key:'cpu',label:'CPU %'},{key:'mem',label:'RAM %'}],{mode:'panels'});
   const ur=s.uribus?`<span class="meta">uribus: ${s.uribus.handlers} handlerów</span>`:'';
+  const closedCount=Object.keys(DS).filter(k=>DS[k]&&DS[k].closed).length;
   app.innerHTML=`
     <div class="tiles">${tiles.map(([k,v])=>`<div class="tile"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`).join('')}</div>
     ${alertHtml}
     <div id="chart"></div>
     <div id="resources"></div>
+    ${closedCount?`<div class="links" style="margin:10px 0"><button onclick="dsRestore()">Pokaż zamknięte sekcje (${closedCount})</button></div>`:''}
+    ${portalSets}
     ${vmHtml}
-    ${section('Problemy',problems.length?'<table>'+problems.map(p=>`<tr><td>${esc(p)}</td></tr>`).join('')+'</table>':'<div class="empty">Brak failed/restart-loop</div>')}
-    ${portalHtml||'<div class="empty">Brak portali</div>'}
+    ${probHtml}
     ${svcHtml}
     ${subHtml}
-    <details><summary>Timery user (najbliższe)</summary><pre>${esc(timers)}</pre></details>
-    <details><summary>Top procesy (CPU)</summary><table><tr><th>Proces</th><th>CPU</th><th>RAM</th></tr>${top}</table></details>
+    ${timerHtml}
+    ${topHtml}
     <div class="meta" style="margin-top:10px">${ur}</div>`;
   document.getElementById('stamp').textContent='akt. '+state.generated_at;
   enhanceTables(app,'main');
@@ -1159,6 +1201,22 @@ document.getElementById('q').addEventListener('input',e=>{q=e.target.value.toLow
 document.getElementById('refresh').addEventListener('click',load);
 async function vmAction(id,action){if(!confirm('Wykonać '+action+' na '+id+'?'))return;try{const r=await fetch('/api/vms/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,action})});const j=await r.json();alert(JSON.stringify(j));load()}catch(e){alert('błąd: '+e)}}
 let RES=null;
+const DS={};
+try{Object.assign(DS,JSON.parse(localStorage.getItem('ph.ds')||'{}'))}catch(e){}
+function dsSave(){try{localStorage.setItem('ph.ds',JSON.stringify(DS))}catch(e){}}
+function dsMode(key,m){DS[key]=Object.assign(DS[key]||{},{mode:m});dsSave();render();if(key==='res')loadResources()}
+function dsClose(key){DS[key]=Object.assign(DS[key]||{},{closed:true});dsSave();render();if(key==='res')loadResources()}
+function dsRestore(){Object.keys(DS).forEach(k=>{if(DS[k]&&DS[k].closed)DS[k].closed=false});dsSave();render();loadResources()}
+const MODES=[['table','Tabela'],['panels','Panele'],['json','JSON']];
+function dsRender(key,title,rows,cols,opts){opts=opts||{};const st=DS[key]||{};if(st.closed)return '';
+  const mode=st.mode||opts.mode||'table';
+  const status=opts.status?`<span class="badge ${opts.status.cls||''}" title="${esc(opts.status.title||'')}">${esc(opts.status.text)}</span>`:'';
+  const switcher=MODES.map(([m,label])=>`<button class="mtab${m===mode?' on':''}" onclick="dsMode('${key}','${m}')">${label}</button>`).join('');
+  let body;
+  if(mode==='json'){body=`<pre class="ds-json">${esc(JSON.stringify(rows,null,2))}</pre>`}
+  else if(mode==='panels'){body=`<div class="grid">${rows.map(r=>`<div class="card"><div class="nm">${esc(String(r[cols[0].key]??''))}</div>${cols.slice(1).map(c=>`<div class="meta">${esc(c.label)}: ${c.html?c.html(r):esc(String(r[c.key]??'—'))}</div>`).join('')}${opts.actions?`<div class="links">${opts.actions(r)}</div>`:''}</div>`).join('')||'<div class="empty">brak rekordów</div>'}</div>`}
+  else{body=`<table class="dt"><thead><tr>${cols.map(c=>`<th>${esc(c.label)}</th>`).join('')}${opts.actions?'<th>Akcje</th>':''}</tr></thead><tbody>${rows.map(r=>`<tr${opts.rowAttr?' '+opts.rowAttr(r):''}>${cols.map(c=>`<td>${c.html?c.html(r):esc(String(r[c.key]??'—'))}</td>`).join('')}${opts.actions?`<td>${opts.actions(r)}</td>`:''}</tr>`).join('')||`<tr><td colspan="${cols.length+1}" class="empty">brak rekordów</td></tr>`}</tbody></table>`}
+  return `<section class="ds" id="ds-${key}"><div class="ds-head"><b>${esc(title)}</b><span class="badge" title="rekordy">${rows.length}</span>${status}<span class="ds-actions">${switcher}<button class="x" title="Zamknij tę sekcję" onclick="dsClose('${key}')">✕</button></span></div><div class="ds-body">${body}</div></section>`;}
 const SERIES={cpu:'#58a6ff',ram:'#3fb950',swap:'#d29922',gpu:'#bc8cff'};
 let HIST=null;
 async function loadChart(){try{const r=await fetch('/api/metrics/history',{cache:'no-store'});HIST=await r.json()}catch(e){HIST=null}drawChart()}
@@ -1207,12 +1265,24 @@ function renderResources(){const el=document.getElementById('resources');if(!el)
   if(RES.error){el.innerHTML='<h2>Zwalnianie zasobów</h2><div class="alert">'+esc(RES.error)+'</div>';return}
   const gs=RES.groups||[],sw=RES.swap||{},pl=RES.plan||{};
   const IMP={keep:['nie ruszać','bad'],'release-first':['do zwolnienia','ok'],optional:['opcjonalna','warn'],unknown:['brak pomiaru','']};
-  const rows=gs.map(g=>{const imp=IMP[g.importance]||['—',''];
-    return `<tr data-recommended="${g.importance==='release-first'?1:0}"><td><input type="checkbox" class="rsel" value="${esc(g.id)}" ${g.protected?'disabled':''} ></td><td>${esc(g.label||g.name)}${g.current?' <b title="to ta karta">(ta karta)</b>':''}<div class="meta" title="${esc(g.name)}">${esc(g.guidance||'')}</div></td><td>${esc(g.priority)}</td><td>${g.swapMiB?g.swapMiB+' MiB':'—'}</td><td><span class="dot ${imp[1]}" title="${esc(g.guidance||'')}"></span> ${esc(imp[0])}</td></tr>`}).join('');
-  el.innerHTML=`<h2>Zwalnianie zasobów — swap ${sw.swapPercent??'?'}%, cel ${pl.targetSwapPercent??'?'}%</h2>
-    <div class="meta">plan: ${pl.plannedSwapMiB??0} MiB z ${(pl.steps||[]).length} grup, od priorytetu ${esc(pl.priorityFloor||'')} w dół</div>
-    <table><tr><th><input type="checkbox" id="rall"></th><th>Grupa i uzasadnienie</th><th>Priorytet</th><th>Swap</th><th>Istotność</th></tr>${rows||'<tr><td colspan="5" class="empty">brak grup</td></tr>'}</table>
-    <div class="links" style="margin-top:8px"><button onclick="selectRecommended()">Zaznacz zalecane (${gs.filter(g=>g.importance==='release-first').length})</button> <button onclick="releaseSelected()">Zwolnij zaznaczone</button> <button onclick="loadResources()">Odśwież</button></div>`;
+  const rows=gs.map(g=>({id:g.id,label:g.label||g.name,guidance:g.guidance||'',name:g.name,priority:g.priority,
+    swap:g.swapMiB||0,imp:g.importance,current:!!g.current,protected:!!g.protected}));
+  const cols=[
+    {key:'pick',label:'',html:r=>`<input type="checkbox" class="rsel" value="${esc(r.id)}" ${r.protected?'disabled':''}>`},
+    {key:'label',label:'Grupa i uzasadnienie',html:r=>`${esc(r.label)}${r.current?' <b title="to ta karta">(ta karta)</b>':''}<div class="meta" title="${esc(r.name)}">${esc(r.guidance)}</div>`},
+    {key:'priority',label:'Priorytet'},
+    {key:'swap',label:'Swap MiB',html:r=>r.swap?r.swap.toFixed(1):'—'},
+    {key:'imp',label:'Istotność',html:r=>{const i=IMP[r.imp]||['—',''];return `<span class="dot ${i[1]}" title="${esc(r.guidance)}"></span> ${esc(i[0])}`}}];
+  const shell=dsRender('res',`Zwalnianie zasobów — swap ${sw.swapPercent??'?'}%, cel ${pl.targetSwapPercent??'?'}%`,rows,cols,
+    {rowAttr:r=>`data-recommended="${r.imp==='release-first'?1:0}"`,
+     status:{cls:(sw.swapPercent??0)>=90?'bad':'ok',
+       text:`plan ${(pl.plannedSwapMiB??0).toFixed(0)} MiB / ${(pl.steps||[]).length} grup`}});
+  const buttons='<div class="links" style="margin-bottom:8px">'
+    +`<button onclick="selectRecommended()">Zaznacz zalecane (${gs.filter(g=>g.importance==='release-first').length})</button> `
+    +'<button onclick="releaseSelected()">Zwolnij zaznaczone</button> '
+    +'<button onclick="loadResources()">Odśwież</button> '
+    +'<label class="meta" style="margin-left:8px"><input type="checkbox" id="rall"> zaznacz wszystkie</label></div>';
+  el.innerHTML=shell.replace('<div class="ds-body">','<div class="ds-body">'+buttons);
   enhanceTables(el,'res');
   const all=document.getElementById('rall');if(all)all.onchange=()=>document.querySelectorAll('.rsel').forEach(c=>{if(!c.disabled)c.checked=all.checked});}
 function selectRecommended(){document.querySelectorAll('.rsel').forEach(c=>{const row=c.closest('tr');c.checked=!!(row&&row.dataset.recommended==='1')})}
