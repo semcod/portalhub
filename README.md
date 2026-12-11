@@ -1,0 +1,66 @@
+# portahub
+
+Wspólne menu i panel kontroli dla **wszystkich lokalnych portali** oraz **VMs w willmux**
+(`/vms?session=vms`). Jedna strona: localhost, LAN, subdomeny, Docker, systemd i VMs.
+
+## Co pokazuje
+
+- **Portale** — auto-discovery `ss` + mapowania portów Docker + `/etc/hosts`,
+  probe HTTP(S) z tytułem i statusem, linki localhost / LAN / tailscale / TLS.
+- **Subdomeny** i nazwy lokalne (np. `c2004.local`, `*.clustername.local`).
+- **System** — load/CPU, RAM, swap, dysk, PSI, GPU, failed units, pętle restartów,
+  timery, top procesy, handlery uribus.
+- **VMs (willmux)** — lista z `/api/vms`, stan, CPU/RAM, porty, `novnc_url`,
+  oraz akcje oferowane przez willmux (`freeze`, `stop`, …). Link do `/vms`.
+
+## Instalacja
+
+```bash
+pip install portahub
+portahub serve            # http://127.0.0.1:18880/
+```
+
+Z LAN: `http://<ip-hosta>:18880/`.
+
+## CLI
+
+```bash
+portahub serve [--host 0.0.0.0 --port 18880]
+portahub status           # JSON: system
+portahub scan             # JSON: portale + system
+portahub vms [--json] [--remote]
+portahub vm-action <vm_id> <action>   # np. docker:hw-tic249 freeze
+```
+
+## Konfiguracja (env)
+
+| Zmienna | Znaczenie |
+|---|---|
+| `PORTAHUB_PORT` / `PORTAHUB_BIND` | port i adres UI (domyślnie `18880`, `0.0.0.0`) |
+| `PORTAHUB_WILLMUX` | bazowy URL willmux (domyślnie `https://127.0.0.1:7070`) |
+| `PORTAHUB_CONTROL` | `loopback` (domyślnie) lub `any` dla akcji z LAN |
+| `PORTAHUB_TOKEN` | jeśli ustawiony, akcje wymagają nagłówka `X-Portahub-Token` |
+| `PORTAHUB_UNITS` | lista unitów user dopuszczonych do start/stop/restart |
+| `PORTAHUB_WILLMUX_TIMEOUT` | timeout API VMs w sekundach (domyślnie 6) |
+
+**Bezpieczeństwo:** UI jest tylko do odczytu. Akcje (VM i opcjonalnie systemd) są
+domyślnie dozwolone wyłącznie z loopbacku; z LAN wymagają `PORTAHUB_TOKEN` lub
+`PORTAHUB_CONTROL=any`. Kontrola systemd jest wyłączona, dopóki nie ustawisz
+`PORTAHUB_UNITS`. VM actions są ograniczone do listy `actions` zwróconej przez willmux.
+
+## systemd (user)
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp systemd/portahub.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now portahub
+```
+
+## Rozwój
+
+```bash
+python -m pytest -q
+python -m build
+goal -a -y        # testy + commit/tag/push + PyPI
+```

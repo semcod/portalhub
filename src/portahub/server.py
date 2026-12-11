@@ -1,0 +1,758 @@
+#!/usr/bin/env python3
+"""Portal Hub - jedno menu dla wszystkich lokalnych portali.
+
+Read-only dashboard: discovers listening TCP ports, Docker port maps and
+/etc/hosts subdomains, probes HTTP(S) titles, and shows host/system state.
+Binds to 0.0.0.0 so any device on the LAN can open the menu.
+"""
+
+from __future__ import annotations
+
+import hmac
+import html
+import json
+import os
+import re
+import socket
+import ssl
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from . import willmux
+
+PORT = int(os.environ.get("PORTAHUB_PORT", os.environ.get("PORTAL_HUB_PORT", "18880")))
+BIND = os.environ.get("PORTAHUB_BIND", os.environ.get("PORTAL_HUB_BIND", "0.0.0.0"))
+STATE_TTL = 5.0
+PROBE_TTL = 30.0
+DISCOVERY_TTL = 10.0
+PROBE_TIMEOUT = 1.2
+
+LOCAL_PREFIXES = ("127.", "192.168.", "10.", "172.", "100.", "169.254.")
+TLS_PORTS = {443, 7070, 7443, 8443, 18443}
+HTTP_PORTS = {
+    80, 443, 3000, 5000, 5001, 7070, 7443, 8000, 8001, 8008, 8080, 8081,
+    8085, 8086, 8087, 8088, 8090, 8091, 8092, 8094, 8096, 8098, 8100, 8101,
+    8103, 8104, 8105, 8106, 8108, 8109, 8113, 8114, 8115, 8119, 8120, 8121,
+    8123, 8130, 8136, 8181, 8219, 8765, 8780, 8787, 8888, 11433, 11434,
+    11437, 15001, 18081, 18123, 18443, 18765, 18766, 18769, 18789, 18799,
+    18830, 18888, 18889, 18890, 19000,
+}
+
+# port -> (nazwa, rodzaj)  rodzaj: ui | api | ctl | svc
+CURATED = {
+    18880: ("Portal Hub (to menu)", "ui"),
+    18081: ("Subactor Platform", "ui"),
+    18443: ("Subactor Platform (TLS)", "ui"),
+    7070: ("willmux / willpad", "ui"),
+    18888: ("Konsola napraw (SHS)", "ui"),
+    8090: ("twinpilot", "ui"),
+    18769: ("planfile API", "api"),
+    11437: ("oqllm gateway / mesh", "api"),
+    8780: ("willman coordinator", "api"),
+    18799: ("uribus / URTLog", "api"),
+    18789: ("urtime service", "api"),
+    8091: ("subactor control", "ctl"),
+    18889: ("SHS router", "api"),
+    8105: ("subactor org-core", "api"),
+    8092: ("subactor hr-control", "api"),
+    18092: ("subactor hr-control (2)", "api"),
+    8098: ("subactor llm-gateway", "api"),
+    8136: ("subactor analytics", "api"),
+    8130: ("subactor browser-agent", "api"),
+    8109: ("oql runtime-server", "api"),
+    8113: ("connect-oql UI", "ui"),
+    8114: ("connect-oql backend", "api"),
+    8115: ("connect-runtime", "api"),
+    8094: ("connect-template UI", "ui"),
+    8096: ("connect-scenario UI", "ui"),
+    8100: ("identification frontend", "ui"),
+    8101: ("identification backend", "api"),
+    8103: ("connect-id backend", "api"),
+    8104: ("connect-manager backend", "api"),
+    8106: ("connect-template backend", "api"),
+    8108: ("connect-scenario backend", "api"),
+    8119: ("connect-test backend", "api"),
+    8120: ("connect-protocol backend", "api"),
+    8121: ("connect-data backend", "api"),
+    8123: ("oql-store", "api"),
+    8219: ("c2004 maskauth", "api"),
+    5432: ("c2004 postgres", "svc"),
+    8080: ("lockerless web", "ui"),
+    8765: ("koru", "ctl"),
+    11433: ("ollama (host)", "api"),
+    11434: ("ollama (python)", "api"),
+    15001: ("docling", "api"),
+    18830: ("mfa-broker", "api"),
+    8088: ("artifact-viewer", "ui"),
+    8400: ("TwinStudio", "ui"),
+    8799: ("Paxlet (www)", "ui"),
+    8791: ("plesk-twin-nginx", "ui"),
+    8004: ("nlp2dsl worker", "ui"),
+    8010: ("nlp2dsl backend", "ui"),
+    18883: ("mqtt", "svc"),
+    18123: ("clickhouse HTTP", "api"),
+    19000: ("clickhouse native", "svc"),
+    7443: ("heyasa production (LAN)", "ui"),
+    18897: ("urtime lane A", "api"),
+    18898: ("urtime lane B", "api"),
+    18899: ("urtime lane C", "api"),
+}
+
+_cache: dict[str, object] = {}
+_lock = threading.Lock()
+
+
+def run(cmd: list[str], timeout: float = 3.0) -> str:
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return proc.stdout if proc.returncode == 0 else (proc.stdout or "")
+    except Exception:
+        return ""
+
+
+def cached(key: str, ttl: float, builder):
+    now = time.time()
+    item = _cache.get(key)
+    if item and now - float(item[0]) < ttl:  # type: ignore[index]
+        return item[1]  # type: ignore[index]
+    value = builder()
+    _cache[key] = (now, value)
+    return value
+
+
+def primary_ips() -> list[dict]:
+    out = run(["ip", "-4", "-o", "addr", "show", "scope", "global"])
+    ips = []
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) < 4:
+            continue
+        iface, cidr = parts[1], parts[3]
+        addr = cidr.split("/")[0]
+        if iface.startswith(("br-", "docker", "virbr", "veth")):
+            continue
+        kind = "tailscale" if iface.startswith("tailscale") else "lan"
+        ips.append({"iface": iface, "ip": addr, "kind": kind})
+    ips.sort(key=lambda item: (item["kind"] != "lan", item["iface"]))
+    return ips
+
+
+def listeners() -> dict[int, dict]:
+    out = run(["ss", "-H", "-ltnp"], 3.0)
+    ports: dict[int, dict] = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) < 4:
+            continue
+        local = parts[3]
+        if ":" not in local:
+            continue
+        addr, port = local.rsplit(":", 1)
+        if not port.isdigit():
+            continue
+        addr = addr.strip("[]")
+        process = ""
+        match = re.search(r'users:\(\("([^"]+)"', line)
+        if match:
+            process = match.group(1)
+        item = ports.setdefault(
+            int(port), {"port": int(port), "addrs": set(), "process": process}
+        )
+        item["addrs"].add(addr)
+        if process and not item["process"]:
+            item["process"] = process
+    return ports
+
+
+def docker_ports() -> tuple[dict[int, dict], list[dict]]:
+    out = run(["docker", "ps", "--format", "{{.Names}}\t{{.Ports}}\t{{.Status}}"], 4.0)
+    by_port: dict[int, dict] = {}
+    containers = []
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        name, ports, status = parts[0], parts[1], (parts[2] if len(parts) > 2 else "")
+        mappings = []
+        for token in ports.split(","):
+            token = token.strip()
+            if "->" not in token:
+                continue
+            left, right = token.split("->", 1)
+            target = right.split("/")[0]
+            host_port = left.rsplit(":", 1)[-1]
+            if not host_port.isdigit():
+                continue
+            mappings.append({"host": int(host_port), "target": target})
+            by_port.setdefault(
+                int(host_port),
+                {"container": name, "status": status, "target": target},
+            )
+        containers.append({"name": name, "status": status, "mappings": mappings})
+    return by_port, containers
+
+
+def host_entries() -> dict[str, list[str]]:
+    entries: dict[str, list[str]] = {}
+    try:
+        text = Path("/etc/hosts").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return entries
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        parts = line.split()
+        if len(parts) < 2:
+            continue
+        ip, names = parts[0], parts[1:]
+        if not ip.startswith(LOCAL_PREFIXES):
+            continue
+        bucket = entries.setdefault(ip, [])
+        for name in names:
+            if name not in bucket and name != "localhost":
+                bucket.append(name)
+    return entries
+
+
+def subdomains(ips: list[str]) -> list[dict]:
+    rows = []
+    seen = set()
+    for ip, names in host_entries().items():
+        for name in names:
+            if "." not in name or name in seen:
+                continue
+            seen.add(name)
+            rows.append({"name": name, "ip": ip})
+    rows.sort(key=lambda item: item["name"])
+    return rows
+
+
+def probe_url(url: str) -> dict:
+    started = time.time()
+    try:
+        request = urllib.request.Request(
+            url, headers={"User-Agent": "PortalHub/1.0", "Accept": "*/*"}
+        )
+        context = ssl._create_unverified_context() if url.startswith("https") else None
+        with urllib.request.urlopen(request, timeout=PROBE_TIMEOUT, context=context) as response:
+            body = response.read(4096)
+            status = int(response.status)
+            content_type = response.headers.get("Content-Type", "")
+            server = response.headers.get("Server", "")
+    except urllib.error.HTTPError as error:
+        body = error.read(2048) if error.fp else b""
+        status = int(error.code)
+        content_type = error.headers.get("Content-Type", "") if error.headers else ""
+        server = error.headers.get("Server", "") if error.headers else ""
+    except Exception as error:  # noqa: BLE001 - probe must never raise
+        return {
+            "ok": False,
+            "status": 0,
+            "error": type(error).__name__,
+            "ms": round((time.time() - started) * 1000),
+        }
+    text = body.decode("utf-8", "replace")
+    title = ""
+    match = re.search(r"<title[^>]*>(.*?)</title>", text, re.I | re.S)
+    if match:
+        title = html.unescape(re.sub(r"\s+", " ", match.group(1))).strip()[:120]
+    return {
+        "ok": 200 <= status < 400,
+        "status": status,
+        "title": title,
+        "content_type": content_type.split(";")[0],
+        "server": server,
+        "ms": round((time.time() - started) * 1000),
+    }
+
+
+def probe_cached(url: str) -> dict:
+    key = "probe:" + url
+    now = time.time()
+    item = _cache.get(key)
+    if item and now - float(item[0]) < PROBE_TTL:  # type: ignore[index]
+        return item[1]  # type: ignore[index]
+    result = probe_url(url)
+    _cache[key] = (now, result)
+    return result
+
+
+def system_state() -> dict:
+    data: dict = {}
+    try:
+        load = os.getloadavg()
+    except OSError:
+        load = (0.0, 0.0, 0.0)
+    cpus = os.cpu_count() or 1
+    data["load"] = {
+        "load1": round(load[0], 2),
+        "load5": round(load[1], 2),
+        "load15": round(load[2], 2),
+        "cpus": cpus,
+        "per_cpu": round(load[0] / cpus, 2),
+    }
+    mem: dict[str, int] = {}
+    try:
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            parts = line.split()
+            if len(parts) >= 2:
+                mem[parts[0].rstrip(":")] = int(parts[1])
+    except OSError:
+        pass
+    total = mem.get("MemTotal", 0) or 1
+    data["memory"] = {
+        "total_gib": round(total / 1024**2, 1),
+        "available_gib": round(mem.get("MemAvailable", 0) / 1024**2, 1),
+        "used_percent": round(100 * (1 - mem.get("MemAvailable", 0) / total), 1),
+        "swap_total_gib": round(mem.get("SwapTotal", 0) / 1024**2, 1),
+        "swap_used_gib": round(
+            (mem.get("SwapTotal", 0) - mem.get("SwapFree", 0)) / 1024**2, 1
+        ),
+        "swap_percent": round(
+            100 * (1 - mem.get("SwapFree", 0) / max(1, mem.get("SwapTotal", 1))), 1
+        )
+        if mem.get("SwapTotal")
+        else 0.0,
+    }
+    try:
+        stat = os.statvfs("/")
+        total_disk = stat.f_blocks * stat.f_frsize
+        free_disk = stat.f_bavail * stat.f_frsize
+        data["disk"] = {
+            "total_gib": round(total_disk / 1024**3, 1),
+            "free_gib": round(free_disk / 1024**3, 1),
+            "used_percent": round(100 * (1 - free_disk / total_disk), 1),
+        }
+    except OSError:
+        data["disk"] = {}
+    psi = {}
+    for name in ("cpu", "memory", "io"):
+        try:
+            for line in Path(f"/proc/pressure/{name}").read_text().splitlines():
+                parts = line.split()
+                if parts and parts[0] == "some":
+                    values = {}
+                    for part in parts[1:]:
+                        if "=" in part:
+                            key, value = part.split("=", 1)
+                            values[key] = float(value)
+                    psi[name] = values
+        except OSError:
+            pass
+    data["psi"] = psi
+    gpu = run([
+        "nvidia-smi", "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu",
+        "--format=csv,noheader,nounits",
+    ], 2.0).strip()
+    if gpu:
+        fields = [part.strip() for part in gpu.split(",")]
+        if len(fields) >= 4:
+            data["gpu"] = {
+                "util": fields[0], "mem_used": fields[1],
+                "mem_total": fields[2], "temp": fields[3],
+            }
+    top = []
+    for line in run(["ps", "-eo", "comm=,%cpu=,%mem=", "--sort=-%cpu"], 2.0).splitlines()[:8]:
+        parts = line.split()
+        if len(parts) >= 3 and parts[0] not in {"ps"}:
+            top.append({"comm": parts[0], "cpu": parts[1], "mem": parts[2]})
+    data["top"] = top
+    failed = []
+    for scope in (["--user"], []):
+        for line in run(["systemctl", *scope, "--failed", "--plain", "--no-legend"], 2.0).splitlines():
+            parts = line.split()
+            if parts and parts[0].endswith(".service"):
+                failed.append(parts[0])
+    data["failed"] = sorted(set(failed))[:12]
+    loops = []
+    for scope, flag in (("user", ["--user"]), ("system", [])):
+        out = run(["systemctl", *flag, "show", "*.service", "--no-pager",
+                   "-p", "Id", "-p", "NRestarts", "-p", "ActiveState", "-p", "SubState"], 2.0)
+        for block in out.split("\n\n"):
+            fields = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+            unit = fields.get("Id", "")
+            try:
+                restarts = int(fields.get("NRestarts", "0"))
+            except ValueError:
+                continue
+            if unit and restarts >= 10 and (
+                fields.get("SubState") == "auto-restart"
+                or fields.get("ActiveState") == "activating"
+            ):
+                loops.append({"unit": unit, "scope": scope, "restarts": restarts})
+    loops.sort(key=lambda item: -item["restarts"])
+    data["restart_loops"] = loops[:8]
+    timers = []
+    for line in run(
+        ["systemctl", "--user", "list-timers", "--all", "--no-legend"], 2.0
+    ).splitlines()[:10]:
+        parts = line.split()
+        unit = next((part for part in parts if part.endswith(".timer")), "")
+        if unit:
+            timers.append({"unit": unit, "raw": line.strip()})
+    data["timers"] = timers
+    data["uribus"] = None
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:18799/v1/uribus/status", timeout=1.5) as response:
+            payload = json.loads(response.read(20000))
+            data["uribus"] = {
+                "handlers": len(payload.get("handlers", [])),
+                "node": payload.get("node"),
+            }
+    except Exception:
+        pass
+    return data
+
+
+def portal_rows() -> list[dict]:
+    ports = listeners()
+    dock, containers = docker_ports()
+    ips = primary_ips()
+    lan_ips = [item["ip"] for item in ips if item["kind"] == "lan"][:3]
+    tail_ips = [item["ip"] for item in ips if item["kind"] == "tailscale"][:1]
+    rows = []
+    for port, info in sorted(ports.items()):
+        addrs = info["addrs"]
+        wildcard = bool({"0.0.0.0", "*", "::"} & addrs)
+        loopback = any(addr.startswith("127.") for addr in addrs)
+        specific = [addr for addr in addrs if addr not in {"0.0.0.0", "*", "::"} and not addr.startswith("127.")]
+        entry = dock.get(port, {})
+        name, kind = CURATED.get(port, ("", ""))
+        if not name:
+            if entry:
+                name = entry["container"]
+                kind = "ui" if entry.get("target") in {"80", "8000", "8080"} else "api"
+            elif info["process"]:
+                name = info["process"]
+            else:
+                name = f"port {port}"
+            kind = kind or "svc"
+        scheme = "https" if port in TLS_PORTS else "http"
+        urls = []
+        if loopback or wildcard:
+            urls.append({"label": "localhost", "url": f"{scheme}://127.0.0.1:{port}/"})
+        for ip in (specific or (lan_ips if wildcard else [])):
+            urls.append({"label": ip, "url": f"{scheme}://{ip}:{port}/"})
+        if wildcard and tail_ips:
+            urls.append({"label": "tailscale", "url": f"{scheme}://{tail_ips[0]}:{port}/"})
+        if not urls:
+            continue
+        probe = {}
+        rows.append({
+            "id": f"{port}-{scheme}",
+            "port": port,
+            "name": name,
+            "kind": kind,
+            "scheme": scheme,
+            "process": info["process"],
+            "container": entry.get("container"),
+            "container_status": entry.get("status"),
+            "lan": wildcard or bool(specific),
+            "urls": urls,
+            "probe": probe,
+        })
+    order = {"ui": 0, "api": 1, "ctl": 2, "svc": 3}
+    rows.sort(key=lambda row: (order.get(row["kind"], 9), row["port"]))
+    targets = [
+        row for row in rows
+        if row["port"] in HTTP_PORTS or row["kind"] in {"ui", "api", "ctl"}
+    ]
+    with ThreadPoolExecutor(max_workers=20) as pool:
+        futures = {
+            pool.submit(probe_cached, row["urls"][0]["url"]): row for row in targets
+        }
+        for future, row in futures.items():
+            try:
+                row["probe"] = future.result(timeout=3.0)
+            except Exception:
+                row["probe"] = {"ok": False, "status": 0, "error": "timeout"}
+    return rows
+
+
+def build_state() -> dict:
+    with _lock:
+        rows = cached("portals", DISCOVERY_TTL, portal_rows)
+        subs = cached("subs", DISCOVERY_TTL, lambda: _probe_subdomains())
+        containers = cached("containers", DISCOVERY_TTL, lambda: docker_ports()[1])
+        system = cached("system", STATE_TTL, system_state)
+        vms = cached("vms", 10.0, willmux.fetch_vms)
+    return {
+        "generated_at": time.strftime("%H:%M:%S"),
+        "host": {
+            "name": socket.gethostname(),
+            "ips": primary_ips(),
+            "url": f"http://{primary_ips()[0]['ip']}:{PORT}/" if primary_ips() else "",
+        },
+        "system": system,
+        "portals": rows,
+        "subdomains": subs,
+        "containers": [c for c in containers if c["status"] and "Up" not in c["status"] or c["mappings"]][:80],
+        "vms": vms,
+    }
+
+
+def _probe_subdomains() -> list[dict]:
+    rows = subdomains([])
+    unique = []
+    seen = set()
+    for row in rows:
+        if row["name"] in seen:
+            continue
+        seen.add(row["name"])
+        unique.append(row)
+    priority = [
+        "c2004.local", "ident.local", "oqllm.local", "api.oqllm.local",
+        "proxy.oqllm.local", "user.oqllm.local", "hub.codereview.local",
+        "llm.codereview.local", "api.codereview.local", "webvm.codereview.local",
+        "mcp.local.subactor.com", "founder.local.subactor.com",
+        "openwebui.local.subactor.com", "traefik.oqlos.localhost",
+        "oqlos.localhost", "mail.oqlos.localhost",
+    ]
+    probes = [row for row in unique if row["name"] in priority][:16]
+    rest = [row for row in unique if row["name"] not in priority]
+    subjects = probes + rest[:8]
+    with ThreadPoolExecutor(max_workers=12) as pool:
+        futures = {
+            pool.submit(_probe_domain, row["name"]): row for row in subjects
+        }
+        for future, row in futures.items():
+            try:
+                row["probe"] = future.result(timeout=2.5)
+            except Exception:
+                row["probe"] = {"ok": False, "status": 0, "error": "timeout"}
+    for row in unique:
+        row.setdefault("probe", {"status": 0, "skipped": True})
+        row["url"] = f"http://{row['name']}/"
+        row["tls"] = f"https://{row['name']}/"
+    return unique
+
+
+def _probe_domain(name: str) -> dict:
+    result = probe_cached(f"http://{name}/")
+    if not result.get("ok"):
+        https = probe_cached(f"https://{name}/")
+        if https.get("ok"):
+            return {**https, "tls": True}
+    return result
+
+
+def _system_action(unit: str, action: str) -> dict:
+    allowed_units = {item.strip() for item in os.environ.get("PORTAHUB_UNITS", "").split(",") if item.strip()}
+    if not allowed_units:
+        return {"ok": False, "error": "disabled: set PORTAHUB_UNITS to allow specific user units"}
+    if action not in {"start", "stop", "restart"}:
+        return {"ok": False, "error": "action must be start/stop/restart"}
+    if unit not in allowed_units:
+        return {"ok": False, "error": f"unit {unit} not in PORTAHUB_UNITS"}
+    proc = subprocess.run(["systemctl", "--user", action, unit], capture_output=True, text=True, timeout=30)
+    return {"ok": proc.returncode == 0, "returncode": proc.returncode,
+            "stdout": proc.stdout[-4000:], "stderr": proc.stderr[-4000:]}
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "PortalHub/1.0"
+
+    def do_GET(self):  # noqa: N802 - http.server API
+        if self.path.startswith("/api/state"):
+            try:
+                payload = build_state()
+            except Exception as error:  # noqa: BLE001
+                self._send(500, "application/json", json.dumps({"error": str(error)}))
+                return
+            self._send(200, "application/json", json.dumps(payload, ensure_ascii=False))
+            return
+        if self.path.startswith("/healthz"):
+            self._send(200, "text/plain", "ok\n")
+            return
+        if self.path in {"/favicon.ico"}:
+            self._send(204, "image/x-icon", "")
+            return
+        self._send(200, "text/html; charset=utf-8", INDEX_HTML)
+
+    def _control_allowed(self) -> bool:
+        token = os.environ.get("PORTAHUB_TOKEN", "")
+        if token:
+            return hmac.compare_digest(self.headers.get("X-Portahub-Token", ""), token)
+        if os.environ.get("PORTAHUB_CONTROL", "loopback") == "any":
+            return True
+        host = self.client_address[0]
+        return host.startswith("127.") or host == "::1"
+
+    def do_POST(self):  # noqa: N802 - http.server API
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > 65536:
+            self._send(413, "application/json", json.dumps({"ok": False, "error": "payload too large"}))
+            return
+        raw = self.rfile.read(length) if length else b""
+        try:
+            payload = json.loads(raw or b"{}")
+        except ValueError:
+            self._send(400, "application/json", json.dumps({"ok": False, "error": "invalid json"}))
+            return
+        if self.path.startswith("/api/vms/action"):
+            if not self._control_allowed():
+                self._send(403, "application/json", json.dumps({"ok": False, "error": "control denied (loopback or PORTAHUB_TOKEN required)"}))
+                return
+            result = willmux.control_vm(str(payload.get("id") or ""), str(payload.get("action") or ""))
+            _cache.pop("vms", None)
+            self._send(200 if result.get("ok") else 400, "application/json", json.dumps(result, ensure_ascii=False))
+            return
+        if self.path.startswith("/api/system/action"):
+            if not self._control_allowed():
+                self._send(403, "application/json", json.dumps({"ok": False, "error": "control denied"}))
+                return
+            result = _system_action(str(payload.get("unit") or ""), str(payload.get("action") or ""))
+            _cache.pop("system", None)
+            self._send(200 if result.get("ok") else 400, "application/json", json.dumps(result, ensure_ascii=False))
+            return
+        self._send(404, "application/json", json.dumps({"ok": False, "error": "not found"}))
+
+    def _send(self, status: int, content_type: str, body: str) -> None:
+        data = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, fmt, *args):  # keep journal quiet
+        return
+
+
+INDEX_HTML = """<!doctype html>
+<html lang="pl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Portal Hub</title>
+<style>
+:root{--bg:#0b0f14;--panel:#121923;--line:#1f2a37;--tx:#e6edf3;--dim:#8b98a5;--ok:#3fb950;--warn:#d29922;--bad:#f85149;--acc:#58a6ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 ui-sans-serif,system-ui,"Segoe UI",Roboto,Arial}
+header{position:sticky;top:0;z-index:5;background:rgba(11,15,20,.94);border-bottom:1px solid var(--line);padding:14px 18px;backdrop-filter:blur(6px)}
+.hrow{display:flex;gap:16px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+h1{margin:0;font-size:20px;letter-spacing:.3px}.sub{color:var(--dim);font-size:12px;margin-top:2px}
+input{background:#0f1620;border:1px solid var(--line);color:var(--tx);border-radius:8px;padding:8px 12px;min-width:240px}
+button{background:#1b2634;border:1px solid var(--line);color:var(--tx);border-radius:8px;padding:8px 12px;cursor:pointer}
+button:hover{border-color:var(--acc)}.stamp{color:var(--dim);font-size:12px}
+main{padding:18px;max-width:1500px;margin:0 auto}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px}
+.tile .k{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:.6px}
+.tile .v{font-size:19px;font-weight:600;margin-top:4px}
+h2{font-size:14px;text-transform:uppercase;letter-spacing:.8px;color:var(--dim);margin:26px 0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:10px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:7px}
+.card:hover{border-color:#2d3b4d}
+.card .top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
+.card .nm{font-weight:650;overflow:hidden;text-overflow:ellipsis}
+.card .ttl{color:var(--dim);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:11px;color:var(--dim);margin-right:4px}
+.chip.lan{color:#7ee787;border-color:#1d4228}.chip.tls{color:#d2a8ff;border-color:#3a2a4d}.chip.dock{color:#79c0ff;border-color:#1f3a55}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;flex:0 0 auto;margin-top:5px}
+.ok{background:var(--ok)}.warn{background:var(--warn)}.bad{background:var(--bad)}.idle{background:#30363d}
+.links{display:flex;flex-wrap:wrap;gap:6px}.links a{color:var(--acc);text-decoration:none;border:1px solid var(--line);border-radius:7px;padding:3px 8px;font-size:12px}
+.links a:hover{border-color:var(--acc)}
+.meta{color:var(--dim);font-size:11px}
+table{width:100%;border-collapse:collapse;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+td,th{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;font-size:13px}th{color:var(--dim);font-weight:500}
+details{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:10px}
+summary{cursor:pointer;color:var(--dim)}pre{white-space:pre-wrap;font-size:12px;color:var(--dim);margin:8px 0 0}
+.alert{background:#2a1717;border:1px solid #5c2424;color:#ffb3ad;border-radius:8px;padding:8px 10px;margin-top:8px}
+.good{background:#10251a;border-color:#1d4228;color:#9be9a8}
+.empty{color:var(--dim);padding:12px}.vmbtn{padding:2px 8px;font-size:11px;border-radius:6px;margin:1px}footer{color:var(--dim);font-size:11px;text-align:center;padding:24px}
+</style></head><body>
+<header><div class="hrow">
+  <div><h1>Portal Hub</h1><div class="sub" id="hostline">wykrywanie portali…</div></div>
+  <div class="hrow"><input id="q" placeholder="Filtruj: nazwa, port, tytuł…">
+  <button id="refresh">Odśwież</button><span class="stamp" id="stamp"></span></div>
+</div></header>
+<main id="app"><div class="empty">Ładowanie…</div></main>
+<footer>tylko odczyt · auto-odświeżanie 5 s · Portal Hub 1.0</footer>
+<script>
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let state=null; let q='';
+const dot=p=>{if(!p||p.skipped)return 'idle'; if(p.ok)return 'ok'; if(p.status>=400)return 'warn'; return 'bad'};
+const chip=(t,c='')=>`<span class="chip ${c}">${esc(t)}</span>`;
+function card(p){const probe=p.probe||{};
+  const title=probe.title&&probe.title!==p.name?`<div class="ttl" title="${esc(probe.title)}">${esc(probe.title)}</div>`:'';
+  const badges=(p.lan?chip('LAN','lan'):'')+(p.scheme==='https'?chip('TLS','tls'):'')+(p.container?chip('docker:'+p.container,'dock'):'')+(p.process&&!p.container?chip(p.process):'');
+  const links=p.urls.map(u=>`<a href="${esc(u.url)}" target="_blank" rel="noreferrer">${esc(u.label)}</a>`).join('');
+  return `<div class="card" data-s="${esc((p.name+' '+p.port+' '+(probe.title||'')).toLowerCase())}">
+    <div class="top"><div><div class="nm">${esc(p.name)} <span class="meta">:${p.port}</span></div>${title}</div><span class="dot ${dot(probe)}" title="${esc(probe.status||probe.error||'')}"></span></div>
+    <div>${badges}</div><div class="links">${links}</div>
+    <div class="meta">${probe.status?('HTTP '+probe.status+(probe.ms?' · '+probe.ms+' ms':'')):(probe.error?esc(probe.error):(p.kind==='svc'?'TCP':'brak odpowiedzi HTTP'))}</div></div>`}
+function section(title,html){return `<h2>${esc(title)}</h2>${html}`}
+function render(){
+  if(!state)return; const app=document.getElementById('app'); const s=state.system||{};
+  document.getElementById('hostline').textContent=[state.host.name,...state.host.ips.map(i=>i.ip+(i.kind==='tailscale'?' (ts)':''))].join(' · ')+' · '+state.host.url;
+  const mem=s.memory||{},disk=s.disk||{},load=s.load||{},psi=s.psi||{};
+  const tiles=[
+    ['Load / CPU',`${load.load1??'?'} / ${load.cpus??'?'} <span class="meta">(${load.per_cpu??'?'}/CPU)</span>`],
+    ['RAM',`${mem.used_percent??'?'}% <span class="meta">${mem.available_gib??'?'} GiB wolne</span>`],
+    ['Swap',`${mem.swap_used_gib??'?'} / ${mem.swap_total_gib??'?'} GiB <span class="meta">${mem.swap_percent??'?'}%</span>`],
+    ['Dysk',`${disk.free_gib??'?'} GiB wolne <span class="meta">${disk.used_percent??'?'}%</span>`],
+    ['PSI CPU / IO',`${psi.cpu?.avg10??'?'}% / ${psi.io?.avg10??'?'}% <span class="meta">some avg10</span>`],
+  ];
+  if(s.gpu)tiles.push(['GPU',`${s.gpu.util}% · ${s.gpu.mem_used}/${s.gpu.mem_total} MiB <span class="meta">${s.gpu.temp}°C</span>`]);
+  const alerts=[];
+  if((mem.available_gib??99)<2)alerts.push('Mało wolnej pamięci (<2 GiB)');
+  if((mem.swap_percent??0)>90)alerts.push('Swap > 90%');
+  if((disk.free_gib??99)<10)alerts.push('Dysk: < 10 GiB wolnego');
+  if((load.per_cpu??0)>2)alerts.push('Load > 2/CPU');
+  if((psi.memory?.avg10??0)>10)alerts.push('PSI memory avg10 > 10%');
+  const alertHtml=alerts.length?alerts.map(a=>`<div class="alert">${esc(a)}</div>`).join(''):'<div class="alert good">Brak alarmów hosta</div>';
+  const problems=[...(s.failed||[]).map(u=>`failed: ${u}`),...(s.restart_loops||[]).map(l=>`restart loop: ${l.unit} (${l.restarts}×, ${l.scope})`)];
+  const portals=(state.portals||[]).filter(p=>!q||((p.name+' '+p.port+' '+((p.probe||{}).title||'')).toLowerCase().includes(q)));
+  const groups={ui:'Portale (UI)',api:'API i usługi',ctl:'Sterowanie'};
+  let portalHtml='';
+  for(const [k,label] of Object.entries(groups)){const rows=portals.filter(p=>p.kind===k); if(rows.length)portalHtml+=`<h2>${esc(label)} (${rows.length})</h2><div class="grid">${rows.map(card).join('')}</div>`}
+  const svcRows=(state.portals||[]).filter(p=>p.kind==='svc' && (!q||((p.name+' '+p.port+' '+(p.container||'')+' '+(p.process||'')).toLowerCase().includes(q))));
+  const svcHtml=svcRows.length?`<details><summary>Wszystkie pozostałe porty TCP (${svcRows.length})</summary><table><tr><th>Port</th><th>Nazwa</th><th>Proces / kontener</th><th>Dostęp</th></tr>${svcRows.map(p=>`<tr><td>${p.port}</td><td>${esc(p.name)}</td><td class="meta">${esc(p.container||p.process||'—')}</td><td class="meta">${p.lan?'LAN':'loopback'}</td></tr>`).join('')}</table></details>`:'';
+  const subs=(state.subdomains||[]).filter(r=>!r.name.includes('*')&&(!q||r.name.toLowerCase().includes(q))).slice(0,120);
+  const subHtml=subs.length?`<details open><summary>Subdomeny i nazwy lokalne (${subs.length})</summary><table><tr><th>Nazwa</th><th>IP</th><th>Status</th><th>Otwórz</th></tr>${subs.map(r=>`<tr><td>${esc(r.name)}</td><td class="meta">${esc(r.ip)}</td><td><span class="dot ${dot(r.probe)}"></span> ${r.probe&&r.probe.status?('HTTP '+r.probe.status):'—'}</td><td><a href="http://${esc(r.name)}/" target="_blank">http</a> · <a href="https://${esc(r.name)}/" target="_blank">https</a></td></tr>`).join('')}</table></details>`:'';
+  const vms=(state.vms&&state.vms.items)||[];
+  const vmErr=state.vms&&state.vms.error?`<div class="alert">willmux: ${esc(state.vms.error)}</div>`:'';
+  const vmRows=vms.map(v=>{const acts=(v.actions||[]).map(a=>`<button class="vmbtn" onclick="vmAction('${esc(v.id)}','${esc(a)}')">${esc(a)}</button>`).join(' ');
+    return `<tr><td><b>${esc(v.name)}</b><div class="meta">${esc(v.id)}</div></td><td class="meta">${esc(v.kind)}${v.role?' / '+esc(v.role):''}</td><td><span class="dot ${v.state==='running'?'ok':'idle'}"></span> ${esc(v.state||'?')}<div class="meta">${esc(v.status_detail||'')}</div></td><td class="meta">${esc(v.cpu_pct||'—')} · ${esc(v.mem_usage||'—')}</td><td>${acts}</td><td>${v.novnc_url?`<a href="${esc(v.novnc_url)}" target="_blank" rel="noreferrer">VNC</a>`:''}</td></tr>`}).join('');
+  const vmHtml=`<h2>VMs (willmux: ${vms.length})</h2><div class="links" style="margin-bottom:8px"><a href="https://127.0.0.1:7070/vms?session=vms" target="_blank" rel="noreferrer">otwórz /vms w willmux</a></div>${vmErr}${vms.length?`<table><tr><th>VM</th><th>Typ</th><th>Stan</th><th>CPU / RAM</th><th>Akcje</th><th>Podgląd</th></tr>${vmRows}</table>`:'<div class="empty">brak danych VMs</div>'}`;
+  const timers=(s.timers||[]).map(t=>t.raw).join('\\n');
+  const top=(s.top||[]).map(t=>`<tr><td>${esc(t.comm)}</td><td>${esc(t.cpu)}%</td><td>${esc(t.mem)}%</td></tr>`).join('');
+  const ur=s.uribus?`<span class="meta">uribus: ${s.uribus.handlers} handlerów</span>`:'';
+  app.innerHTML=`
+    <div class="tiles">${tiles.map(([k,v])=>`<div class="tile"><div class="k">${esc(k)}</div><div class="v">${v}</div></div>`).join('')}</div>
+    ${alertHtml}
+    ${vmHtml}
+    ${section('Problemy',problems.length?'<table>'+problems.map(p=>`<tr><td>${esc(p)}</td></tr>`).join('')+'</table>':'<div class="empty">Brak failed/restart-loop</div>')}
+    ${portalHtml||'<div class="empty">Brak portali</div>'}
+    ${svcHtml}
+    ${subHtml}
+    <details><summary>Timery user (najbliższe)</summary><pre>${esc(timers)}</pre></details>
+    <details><summary>Top procesy (CPU)</summary><table><tr><th>Proces</th><th>CPU</th><th>RAM</th></tr>${top}</table></details>
+    <div class="meta" style="margin-top:10px">${ur}</div>`;
+  document.getElementById('stamp').textContent='akt. '+state.generated_at;
+}
+async function load(){try{const r=await fetch('/api/state',{cache:'no-store'});state=await r.json();render()}catch(e){document.getElementById('stamp').textContent='błąd: '+e}}
+document.getElementById('q').addEventListener('input',e=>{q=e.target.value.toLowerCase();render()});
+document.getElementById('refresh').addEventListener('click',load);
+async function vmAction(id,action){if(!confirm('Wykonać '+action+' na '+id+'?'))return;try{const r=await fetch('/api/vms/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,action})});const j=await r.json();alert(JSON.stringify(j));load()}catch(e){alert('błąd: '+e)}}
+load();setInterval(load,10000);
+</script></body></html>
+"""
+
+
+def serve(host: str | None = None, port: int | None = None) -> None:
+    host = host or BIND
+    port = port or PORT
+    server = ThreadingHTTPServer((host, port), Handler)
+    print(f"Portahub on http://{host}:{port}/", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    serve()

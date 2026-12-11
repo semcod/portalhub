@@ -1,0 +1,33 @@
+version: '1.0'
+governance:
+  delivery:
+    require_goal_a: true
+    default_mode: direct-main
+    allowed_modes:
+    - direct-main
+    - publish-only
+    - pull-request
+    remote: origin
+    base_branch: main
+    require_clean_governance: false
+project:
+  name: portahub
+  type:
+  - python
+  description: Local portal, host and willmux VM observation/control hub.
+versioning:
+  strategy: semver
+  files:
+  - VERSION
+  - pyproject.toml:version
+publishing:
+  enabled: true
+  registries:
+  - pypi
+  dry_run: false
+strategies:
+  python:
+    test: pytest tests/ -q
+    build: python -m build
+    publish: twine upload --skip-existing dist/portahub-{version}*
+    publish_enabled: true
