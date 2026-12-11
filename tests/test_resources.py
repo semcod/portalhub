@@ -569,3 +569,20 @@ def test_only_the_irreversible_bulk_release_still_asks():
     dialogs = [line for line in html.splitlines() if 'confirm(' in line]
     assert len(dialogs) == 1, dialogs
     assert 'Zatrzymać ' in dialogs[0] and 'grup' in dialogs[0]
+
+
+def test_catalog_shows_cpu_ram_io_and_gpu_per_service():
+    from portalhub import server
+
+    html = server.INDEX_HTML
+    assert "function usageLine(r)" in html
+    # a dedicated column in the table, and the same line on every gallery card
+    assert "{key:'usage',label:'Zużycie CPU / RAM / IO / GPU'" in html
+    assert 'class="lb-usage"' in html and '${usageLine(p)}' in html
+    # real SVG icons, not emoji
+    for symbol in ('i-cpu', 'i-ram', 'i-gpu', 'i-io'):
+        assert '<symbol id="%s"' % symbol in html, symbol
+    # the line names the metric, and says so when nothing could be measured
+    for label in ('CPU tego procesu', 'RAM procesu (RSS)', 'dysk: odczyt / zapis', 'pamięć GPU procesu'):
+        assert label in html, label
+    assert 'brak pomiaru — proces innego użytkownika' in html

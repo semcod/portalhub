@@ -45,6 +45,7 @@ DEFAULTS: dict = {
         "ssl": False,
         "user": "",
     },
+    "hysteresisPercent": 15.0,
     "cooldownSeconds": 300,
     "renotifySeconds": 1800,
 }
@@ -157,6 +158,46 @@ def evaluate(system: dict, cfg: dict | None = None) -> list[dict]:
             "PSI memory avg10 %s%% (próg %s%%)" % (avg10, thr["psi_memory_avg10"]),
             avg10, thr["psi_memory_avg10"], "%", "warn")
     return found
+
+
+#: code -> (system section, field inside it, threshold key in the config)
+_METRIC = {
+    "swap-high": ("memory", "swap_percent", "swap_percent"),
+    "mem-low": ("memory", "available_gib", "available_gib"),
+    "disk-low": ("disk", "free_gib", "disk_free_gib"),
+    "load-high": ("load", "per_cpu", "load_per_cpu"),
+    "psi-memory": ("psi", "memory.avg10", "psi_memory_avg10"),
+}
+
+
+def metric_of(system: dict, code: str) -> float | None:
+    section, field, _ = _METRIC.get(code, ("", "", ""))
+    node = (system or {}).get(section) or {}
+    for part in field.split("."):
+        if not isinstance(node, dict):
+            return None
+        node = node.get(part)
+    try:
+        return float(node)
+    except (TypeError, ValueError):
+        return None
+
+
+def cleared(code: str, system: dict, cfg: dict) -> bool:
+    """Hysteresis: an alert must leave the band, not just touch the threshold.
+
+    Without this a metric sitting on the threshold (load around 2/CPU, swap
+    around 90%) re-fires every sample and the recovery line follows it.
+    """
+    value = metric_of(system, code)
+    threshold = float((cfg.get("thresholds") or {}).get(_METRIC[code][2], 0) or 0)
+    if value is None or not threshold:
+        return True
+    band = abs(threshold) * float(cfg.get("hysteresisPercent", 15.0)) / 100.0
+    lower_is_worse = code in {"mem-low", "disk-low"}
+    if lower_is_worse:
+        return value > threshold + band
+    return value < threshold - band
 
 
 def _sev_ok(min_severity: str, severity: str) -> bool:
@@ -344,7 +385,7 @@ def check(system: dict, *, cfg: dict | None = None, now: float | None = None,
             elif now - float(previous.get("lastSent") or 0) >= float(cfg["renotifySeconds"]):
                 repeated.append(alert)
                 previous["lastSent"] = now
-        for code in [c for c in active if c not in current]:
+        for code in [c for c in active if c not in current and cleared(c, system, cfg)]:
             recovered.append({"code": code, "title": "Zasoby wróciły do normy",
                               "detail": "warunek %s już nie jest spełniony" % code,
                               "severity": "info", "speech": "Zasoby wróciły do normy."})

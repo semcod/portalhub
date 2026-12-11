@@ -242,3 +242,36 @@ def test_history_records_notifications_as_entries_not_keys(monkeypatch, tmp_path
     assert isinstance(saved["history"], list) and saved["history"]
     assert all(isinstance(item, dict) for item in saved["history"])
     assert saved["history"][0]["channels"][0]["channel"] == "voice"
+
+
+def test_hysteresis_stops_a_metric_that_sits_on_the_threshold():
+    """Load hovering around 2.0/CPU used to fire and clear on every sample."""
+    cfg = notify._merge(notify.DEFAULTS, {"hysteresisPercent": 15.0})
+    assert notify.cleared("load-high", {"load": {"per_cpu": 1.95}}, cfg) is False
+    assert notify.cleared("load-high", {"load": {"per_cpu": 1.60}}, cfg) is True
+    assert notify.cleared("swap-high", {"memory": {"swap_percent": 89.0}}, cfg) is False
+    assert notify.cleared("swap-high", {"memory": {"swap_percent": 70.0}}, cfg) is True
+    assert notify.cleared("mem-low", {"memory": {"available_gib": 1.9}}, cfg) is False
+    assert notify.cleared("mem-low", {"memory": {"available_gib": 5.0}}, cfg) is True
+    assert notify.cleared("disk-low", {"disk": {"free_gib": 9.5}}, cfg) is False
+    assert notify.cleared("disk-low", {"disk": {"free_gib": 40.0}}, cfg) is True
+
+
+def test_an_alert_inside_the_band_stays_active_and_silent(monkeypatch, tmp_path):
+    monkeypatch.setattr(notify, "STATE_PATH", tmp_path / "state.json")
+    monkeypatch.setattr(notify, "CONFIG_PATH", tmp_path / "cfg.json")
+    monkeypatch.setattr(notify, "_HISTORY", [])
+    sent: list = []
+    monkeypatch.setattr(notify, "dispatch", lambda *a, **k: sent.append(1) or [])
+    cfg = notify._merge(notify.DEFAULTS, {"hysteresisPercent": 15.0})
+
+    notify.check(_system(swap=95.0), cfg=cfg, now=100.0)
+    assert len(sent) == 1
+    # 89% is below the 90% threshold but inside the band: no new alert, no recovery
+    inside = notify.check(_system(swap=89.0), cfg=cfg, now=200.0)
+    assert len(sent) == 1
+    assert inside["active"] == ["swap-high"]
+    # well below the band: the recovery is reported once
+    out = notify.check(_system(swap=60.0), cfg=cfg, now=300.0)
+    assert len(sent) == 2
+    assert out["active"] == []

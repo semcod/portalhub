@@ -27,7 +27,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import bootcron, catalog, notify, resources, willmux
+from . import bootcron, catalog, metrics, notify, resources, willmux
 from .boot_page import BOOT_HTML
 from .integrations_page import INTEGRATIONS_HTML
 
@@ -846,6 +846,9 @@ def service_catalog() -> dict:
     except Exception:  # noqa: BLE001 - ss can fail; the catalog still works
         pids = {}
     owners = {port: catalog.owner_for_pid(pid) for port, pid in pids.items() if pid}
+    usage = proc_usage()
+    for row in rows:
+        row["usage"] = usage.get(row.get("pid") or 0)
     try:
         stopped = [item for item in docker_containers_all() if not item["running"]]
     except Exception:  # noqa: BLE001 - docker may be absent
@@ -966,6 +969,7 @@ def portal_rows() -> list[dict]:
             "container_status": entry.get("status"),
             "lan": wildcard or bool(specific),
             "urls": urls,
+            "pid": info.get("pid"),
             "thumb": _row_thumb(urls),
             "probe": probe,
         })
@@ -1520,6 +1524,10 @@ svg.ic.big{width:34px;height:34px;margin:0 0 6px}
 .toast-undo{border:1px solid var(--warn);color:var(--warn);background:#161b22;border-radius:7px;padding:3px 9px;font-size:12px;cursor:pointer;white-space:nowrap}
 .toast-undo:hover{background:#241a00}
 .toast-x{background:none;border:0;color:var(--dim);cursor:pointer;font-size:13px}
+.um{display:inline-flex;align-items:center;gap:3px;white-space:nowrap;font-size:11px;color:var(--tx);margin-right:10px}
+.um svg.ic{width:12px;height:12px;margin-right:0;color:var(--dim)}
+.lb-usage{padding:5px 9px;border-top:1px solid var(--line);background:#0d141c;overflow:hidden;white-space:nowrap;display:flex;gap:0;flex-wrap:nowrap}
+.lb-usage .um{margin-right:12px}
 .lb-port{position:absolute;top:6px;right:8px;font-size:10px;color:var(--dim);background:#0b0f14cc;border:1px solid var(--line);border-radius:5px;padding:1px 5px;opacity:0;transition:opacity .12s}
 .lb-card{position:relative}
 .lb-card:hover .lb-port{opacity:1}
@@ -1588,6 +1596,10 @@ td details a{margin-right:4px}footer{color:var(--dim);font-size:11px;text-align:
   <symbol id="i-check" viewBox="0 0 16 16"><rect x="2.5" y="2.5" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 8.4 7.2 10.6 11.2 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3.5" y="7" width="9" height="6.5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.6 7V5.4a2.4 2.4 0 0 1 4.8 0V7" fill="none" stroke="currentColor" stroke-width="1.3"/></symbol>
   <symbol id="i-close" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="6.5" y="6.5" width="3" height="3" fill="currentColor"/><path d="M6 1.5v2M10 1.5v2M6 12.5v2M10 12.5v2M1.5 6h2M1.5 10h2M12.5 6h2M12.5 10h2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-ram" viewBox="0 0 16 16"><rect x="1.5" y="5" width="13" height="6" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M4 5V3.5M6.5 5V3.5M9.5 5V3.5M12 5V3.5M4 11v1.5M6.5 11v1.5M9.5 11v1.5M12 11v1.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-gpu" viewBox="0 0 16 16"><rect x="1.5" y="3.5" width="13" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="5.5" cy="8" r="1.8" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M9.5 6.5h3M9.5 9.5h2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></symbol>
+  <symbol id="i-io" viewBox="0 0 16 16"><ellipse cx="8" cy="4" rx="5" ry="2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3 8c0 1.1 2.2 2 5 2s5-.9 5-2" fill="none" stroke="currentColor" stroke-width="1.2"/></symbol>
   <symbol id="i-shield" viewBox="0 0 16 16"><path d="M8 2 3.5 3.8v4c0 3 2 5.2 4.5 6.2 2.5-1 4.5-3.2 4.5-6.2v-4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
 </defs></svg>
 <main id="app"><div class="empty">Ładowanie…</div></main>
@@ -1695,6 +1707,7 @@ function render(){
       if(!svcIsWeb(r))return `<span class="dot idle" title="port TCP nasłuchuje — HTTP nie jest tu oczekiwany"></span> TCP<div class="meta">${esc(r.process||r.container||'')}</div>`;
       return `${stateCell({dot:dot(pr),state:pr.status?('HTTP '+pr.status):(pr.error||'brak HTTP')})}<div class="meta">${esc(pr.title||'')}</div>`}},
     {key:'proc',label:'Proces / kontener',html:r=>esc(r.container||r.process||'—')},
+    {key:'usage',label:'Zużycie CPU / RAM / IO / GPU',html:r=>usageLine(r)},
     {key:'actions',label:'Akcje',html:r=>svcAcciones(r)},
     {key:'links',label:'Otwórz',html:r=>{const us=r.urls||[];if(!us.length)return '—';const rest=us.slice(1);
       return `<a href="${esc(us[0].url)}" target="_blank" rel="noreferrer">${esc(us[0].label)}</a>`+(rest.length?` <details><summary class="meta">+${rest.length}</summary>${rest.map(u=>`<a href="${esc(u.url)}" target="_blank" rel="noreferrer">${esc(u.label)}</a>`).join('')}</details>`:'')}},
@@ -1718,7 +1731,7 @@ function render(){
     .map(c=>`<button class="mtab${svcSel===c.id?' on':''}" onclick="dsCat('svc','${esc(c.id)}')">${esc(c.label)} ${c.count}</button>`).join('');
   const svcHtml=(q&&!svcRows.length)?'':dsRender('svc','Katalog usług — jedna tabela, bez duplikatów',svcRows,svcCols,
     {toolbar:`<div class="links" style="margin:0 0 8px">${svcChips}`+
-      `<span class="meta" style="margin-left:10px">grupuj:</span>`+
+      hostUsage()+      `<span class="meta" style="margin-left:10px">grupuj:</span>`+
       `<select onchange="dsGroup('svc',this.value)">`+
       [['category','kategoria'],['family','rodzina produktu'],['status','status']]
         .map(([v,l])=>`<option value="${v}"${svcGroup===v?' selected':''}>${l}</option>`).join('')+`</select></div>`,
@@ -1808,6 +1821,24 @@ async function alertAction(path,body){trace('alert',path.replace('/api/alerts/',
   if(path.includes('test'))alert('Kanały:\n'+((j.channels||[]).map(c=>c.channel+' = '+c.state+(c.reason?' ('+c.reason+')':'')).join('\n')||j.error||'brak'));
   else if(path.includes('check'))alert('Aktywne: '+((j.active||[]).join(', ')||'brak')+'\nWysłano: '+((j.notifications||[]).length));
   await loadAlerts();render()}catch(e){alert('błąd: '+e)}}
+function usageLine(r){const u=r.usage||{};
+  const num=v=>v==null?'—':(Math.round(v*10)/10);
+  const bits=[
+    `<span class="um" title="CPU tego procesu (10 s) · host: ${esc((((state&&state.system)||{}).load||{}).per_cpu||'?')}/CPU">${icon('cpu')}${num(u.cpu)}%</span>`,
+    `<span class="um" title="RAM procesu (RSS) · host: ${esc((((state&&state.system)||{}).memory||{}).used_percent||'?')}%">${icon('ram')}${u.rssMiB==null?'—':Math.round(u.rssMiB)+' MiB'}</span>`,
+    `<span class="um" title="dysk: odczyt / zapis w ciągu ostatnich 10 s">${icon('io')}${u.readMBs==null?'—':num(u.readMBs)+'/'+num(u.writeMBs)+' MB/s'}</span>`,
+    `<span class="um" title="pamięć GPU procesu (nvidia-smi) · karta: ${esc((((state&&state.system)||{}).gpu||{}).util??'?')}%">${icon('gpu')}${u.gpuMiB==null?'—':Math.round(u.gpuMiB)+' MiB'}</span>`];
+  if(!r.usage)return '<span class="meta">brak pomiaru — proces innego użytkownika (właściciel portu nie jest widoczny)</span>';
+  return bits.join(' ')}
+function hostUsage(){const sys=(state&&state.system)||{};const m=sys.memory||{},l=sys.load||{},g=sys.gpu||{};
+  const last=(HIST&&HIST.samples&&HIST.samples.length)?HIST.samples[HIST.samples.length-1]:{};
+  const io=((state&&state.system)||{}).psi&&sys.psi.io?sys.psi.io.avg10:null;
+  return `<span class="meta" style="margin-left:10px" title="cała maszyna — kontekst dla wartości przy usługach">host:</span>`+
+    ` <span class="um" title="CPU hosta (ostatnia próbka)">${icon('cpu')}${last.cpu==null?'—':last.cpu+'%'}</span>`+
+    ` <span class="um" title="RAM hosta">${icon('ram')}${m.used_percent==null?'—':m.used_percent+'%'}</span>`+
+    ` <span class="um" title="swap hosta">${icon('ram')}swap ${m.swap_percent==null?'—':m.swap_percent+'%'}</span>`+
+    ` <span class="um" title="GPU hosta">${icon('gpu')}${g.util==null?'—':g.util+'%'}</span>`+
+    ` <span class="um" title="PSI io avg10 — czy procesy czekają na dysk">${icon('io')}${io==null?'—':io+'%'}</span> `}
 function notifyHtml(){if(!ALERTS)return '';
   const al=ALERTS.alerts||[],ch=ALERTS.channels||{},hist=(ALERTS.history||[]).slice(-5);
   const cols=[{key:'title',label:'Warunek',html:r=>`<b>${esc(r.title)}</b><div class="meta">${esc(r.code)}</div>`},
@@ -2008,6 +2039,7 @@ function drawGallery(){const grid=document.getElementById('lb-grid');if(!grid)re
           ?`<div class="lb-missing">${icon('image','big')}<div>brak miniatury</div><div class="meta">${esc(p.thumb.url)}</div><button class="thumb-ask" onclick="lbAsk('${esc(p.thumb.url)}')">pobierz podgląd</button></div>`
           :`<div class="lb-missing">${icon('image','big')}<div>${p.stopped?'kontener zatrzymany':'usługa bez podglądu WWW'}</div><div class="meta">${esc(p.process||'')}</div></div>`)}
       <div class="lb-line">${lbLine(p)}</div>
+      <div class="lb-usage">${usageLine(p)}</div>
     </div>`).join('')||'<div class="empty">brak miniatur — uruchom podgląd w katalogu usług</div>';
   const focusNow=GRID.focus!=null?String(GRID.focus):'';
   GRID.missing=focusNow&&!items.some(p=>String(p.port)===focusNow)?focusNow:null;
@@ -2211,6 +2243,23 @@ def sample_metrics(now: float | None = None) -> dict:
 _NOTIFY_BUSY = False
 
 
+_PROC: dict[int, dict] = {}
+
+
+def proc_usage() -> dict[int, dict]:
+    """Latest per-pid CPU/RAM/IO/GPU usage (refreshed by the sampler)."""
+    return _PROC
+
+
+def _sample_processes() -> None:
+    global _PROC
+    try:
+        pids = [item.get("pid") for item in listeners().values() if item.get("pid")]
+        _PROC = metrics.sample(pids)
+    except Exception:  # noqa: BLE001 - sampling must never kill the sampler
+        pass
+
+
 def _notify_tick() -> None:
     """Evaluate triggers off the request path; one check at a time."""
     global _NOTIFY_BUSY
@@ -2232,6 +2281,7 @@ def _sampler_loop() -> None:
             _METRICS.append(sample_metrics())
         except Exception:  # noqa: BLE001 - a sampler must never kill the process
             pass
+        _sample_processes()
         threading.Thread(target=_notify_tick, daemon=True).start()
         time.sleep(METRICS_INTERVAL_SECONDS)
 
