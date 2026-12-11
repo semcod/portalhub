@@ -24,7 +24,8 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import willmux
+from . import bootcron, willmux
+from .boot_page import BOOT_HTML
 
 PORT = int(os.environ.get("PORTALHUB_PORT", os.environ.get("PORTAL_HUB_PORT", "18880")))
 BIND = os.environ.get("PORTALHUB_BIND", os.environ.get("PORTAL_HUB_BIND", "0.0.0.0"))
@@ -638,6 +639,12 @@ class Handler(BaseHTTPRequestHandler):
         self._send(204, "text/plain", "", cors=True)
 
     def do_GET(self):  # noqa: N802 - http.server API
+        if self.path.startswith("/api/boot"):
+            self._send(200, "application/json", json.dumps(bootcron.snapshot(), ensure_ascii=False))
+            return
+        if self.path.startswith("/boot"):
+            self._send(200, "text/html; charset=utf-8", BOOT_HTML)
+            return
         if self.path.startswith("/api/menu"):
             self._send(200, "application/json", json.dumps(menu_state(), ensure_ascii=False), cors=True)
             return
@@ -676,6 +683,33 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(raw or b"{}")
         except ValueError:
             self._send(400, "application/json", json.dumps({"ok": False, "error": "invalid json"}))
+            return
+        if self.path.startswith("/api/boot/action"):
+            if not self._control_allowed():
+                self._send(403, "application/json", json.dumps({"ok": False, "error": "control denied"}))
+                return
+            if str(payload.get("scope")) == "system" and os.environ.get("PORTALHUB_SYSTEM_CONTROL", "0") != "1":
+                self._send(403, "application/json", json.dumps({"ok": False, "error": "system control disabled (PORTALHUB_SYSTEM_CONTROL=1)"}))
+                return
+            if not payload.get("confirm"):
+                self._send(400, "application/json", json.dumps({"ok": False, "error": "confirm=true required"}))
+                return
+            result = bootcron.boot_action(str(payload.get("scope") or ""), str(payload.get("unit") or ""), str(payload.get("action") or ""))
+            self._send(200 if result.get("ok") else 400, "application/json", json.dumps(result, ensure_ascii=False))
+            return
+        if self.path.startswith("/api/cron/action"):
+            if not self._control_allowed():
+                self._send(403, "application/json", json.dumps({"ok": False, "error": "control denied"}))
+                return
+            if not payload.get("confirm"):
+                self._send(400, "application/json", json.dumps({"ok": False, "error": "confirm=true required"}))
+                return
+            result = bootcron.cron_action(
+                str(payload.get("scope") or ""), str(payload.get("action") or ""),
+                index=int(payload["index"]) if payload.get("index") is not None else None,
+                line=payload.get("line"),
+            )
+            self._send(200 if result.get("ok") else 400, "application/json", json.dumps(result, ensure_ascii=False))
             return
         if self.path.startswith("/api/vms/action"):
             if not self._control_allowed():
@@ -750,11 +784,11 @@ details{background:var(--panel);border:1px solid var(--line);border-radius:10px;
 summary{cursor:pointer;color:var(--dim)}pre{white-space:pre-wrap;font-size:12px;color:var(--dim);margin:8px 0 0}
 .alert{background:#2a1717;border:1px solid #5c2424;color:#ffb3ad;border-radius:8px;padding:8px 10px;margin-top:8px}
 .good{background:#10251a;border-color:#1d4228;color:#9be9a8}
-.empty{color:var(--dim);padding:12px}.vmbtn{padding:2px 8px;font-size:11px;border-radius:6px;margin:1px}footer{color:var(--dim);font-size:11px;text-align:center;padding:24px}
+.empty{color:var(--dim);padding:12px}.navbtn{color:var(--acc);text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:7px 10px}.vmbtn{padding:2px 8px;font-size:11px;border-radius:6px;margin:1px}footer{color:var(--dim);font-size:11px;text-align:center;padding:24px}
 </style></head><body>
 <header><div class="hrow">
   <div><h1>Portal Hub</h1><div class="sub" id="hostline">wykrywanie portali…</div></div>
-  <div class="hrow"><input id="q" placeholder="Filtruj: nazwa, port, tytuł…">
+  <div class="hrow"><a class="navbtn" href="/boot">Start &amp; Cron</a><input id="q" placeholder="Filtruj: nazwa, port, tytuł…">
   <button id="refresh">Odśwież</button><span class="stamp" id="stamp"></span></div>
 </div></header>
 <main id="app"><div class="empty">Ładowanie…</div></main>

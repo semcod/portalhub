@@ -75,3 +75,24 @@ def test_vms_snapshot_returns_cached_and_schedules_refresh(monkeypatch):
     assert data["items"][0]["id"] == "docker:a"
     assert data["stale"] is True
     assert started
+
+
+def test_valid_cron_fields():
+    from portalhub.bootcron import valid_cron
+    assert valid_cron("* * * * * /bin/true", system=False)
+    assert not valid_cron("* * * * *", system=False)
+    assert valid_cron("* * * * * root /bin/true", system=True)
+    assert not valid_cron("* * * * * /bin/true\nrm -rf /", system=False)
+
+
+def test_boot_action_rejects_bad_input():
+    from portalhub.bootcron import boot_action
+    assert boot_action("root", "x.service", "start")["ok"] is False
+    assert boot_action("user", "x.service", "explode")["ok"] is False
+    assert boot_action("user", "../x.service", "stop")["ok"] is False
+
+
+def test_cron_action_rejects_bad_scope_and_line(monkeypatch):
+    from portalhub import bootcron
+    assert bootcron.cron_action("root", "add", line="* * * * * x")["ok"] is False
+    assert bootcron.cron_action("user", "add", line="* * * * *")["ok"] is False

@@ -29,6 +29,7 @@ The API exposes a read-only view of local portals, subdomains, host health and w
 - `GET /api/state` — full read-only snapshot: portals, subdomains, containers, system, VMs. No CORS by design.
 - `POST /api/vms/action` — `{"id": "docker:name", "action": "freeze"}` proxied to willmux `/api/vms/{id}/action`; only actions reported by willmux are accepted (fail closed); denied unless the caller is loopback or `PORTALHUB_TOKEN` matches `X-Portahub-Token`.
 - `POST /api/system/action` — `{"unit": "...", "action": "start|stop|restart"}`; disabled until `PORTALHUB_UNITS` names the allowed user units and the same control gate passes.
+- `GET /api/boot` — boot-enabled user/system units and cron inventory; `POST /api/boot/action` and `/api/cron/action` are loopback/token gated, need `confirm`, and system scope needs `PORTALHUB_SYSTEM_CONTROL=1`. Cron edits are limited to the user crontab and `/etc/cron.d/portalhub-managed`; backups go to `~/.local/state/portalhub/backups/`.
 - `GET /healthz` — liveness. `GET /` — dashboard.
 
 Environment: `PORTALHUB_PORT`, `PORTALHUB_BIND`, `PORTALHUB_WILLMUX`, `PORTALHUB_CONTROL`, `PORTALHUB_TOKEN`, `PORTALHUB_UNITS`.
