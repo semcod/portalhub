@@ -638,7 +638,7 @@ def menu_state() -> dict:
 def portal_control(payload: dict) -> dict:
     """Standard control adapter: wrap target/action in wellmanifest.portal/control/v1."""
     def deny(code: str, reason: str) -> dict:
-        return {"schema": "wellmanifest.portal/control/v1", "decision": "deny",
+        return {"schema": "wellmanifest.portal/control-decision/v1", "decision": "deny",
                 "code": code, "reason": reason, "receipt": None}
 
     if payload.get("schema") != "wellmanifest.portal/control/v1":
@@ -665,7 +665,7 @@ def portal_control(payload: dict) -> dict:
         result = bootcron.cron_action(scope, action, index=details.get("index"), line=details.get("line"))
     decision = "allow" if result.get("ok") else "deny"
     code = None if result.get("ok") else "PORTAL-CONTROL-001"
-    return {"schema": "wellmanifest.portal/control/v1", "decision": decision,
+    return {"schema": "wellmanifest.portal/control-decision/v1", "decision": decision,
             "code": code, "reason": result.get("error"), "receipt": result,
             "target": {"kind": kind, "id": target_id, "scope": scope}}
 
@@ -760,7 +760,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path.startswith("/api/portal/control"):
             if not self._control_allowed():
-                self._send(403, "application/json", json.dumps({"schema": "wellmanifest.portal/control/v1", "decision": "deny", "code": "PORTAL-CONTROL-001", "reason": "control denied (loopback or token required)"}))
+                self._send(403, "application/json", json.dumps({"schema": "wellmanifest.portal/control-decision/v1", "decision": "deny", "code": "PORTAL-CONTROL-001", "reason": "control denied (loopback or token required)"}))
                 return
             result = portal_control(payload)
             self._send(200 if result.get("decision") == "allow" else 400, "application/json", json.dumps(result, ensure_ascii=False))

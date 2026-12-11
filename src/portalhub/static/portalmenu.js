@@ -43,7 +43,8 @@
     }
     async load() {
       try {
-        const res = await fetch(this.hub + '/api/menu', { cache: 'no-store' });
+        let res = await fetch(this.hub + '/api/portal/menu', { cache: 'no-store' });
+        if (!res.ok) res = await fetch(this.hub + '/api/menu', { cache: 'no-store' });
         this.data = await res.json();
         this.render();
       } catch (e) {

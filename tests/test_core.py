@@ -115,7 +115,8 @@ def test_portal_control_requires_standard_fields():
     assert portal_control(base)["decision"] == "deny"
     missing_grant = {**base, "confirmation": "explicit"}
     assert portal_control(missing_grant)["decision"] == "deny"
-    assert portal_control({**base, "confirmation": "explicit", "grant": "capability://portal/control/v1"})["code"] in {None, "PORTAL-CONTROL-001"}
+    dec = portal_control({**base, "confirmation": "explicit", "grant": "capability://portal/control/v1"})
+    assert dec["schema"] == "wellmanifest.portal/control-decision/v1"
 
 
 def test_portal_report_shape(monkeypatch):

@@ -31,7 +31,7 @@ The API exposes a read-only view of local portals, subdomains, host health and w
 - `POST /api/system/action` — `{"unit": "...", "action": "start|stop|restart"}`; disabled until `PORTALHUB_UNITS` names the allowed user units and the same control gate passes.
 - `GET /api/boot` — boot-enabled user/system units and cron inventory; `POST /api/boot/action` and `/api/cron/action` are loopback/token gated, need `confirm`, and system scope needs `PORTALHUB_SYSTEM_CONTROL=1`. Cron edits are limited to the user crontab and `/etc/cron.d/portalhub-managed`; backups go to `~/.local/state/portalhub/backups/`.
 - `GET /api/portal/menu` — standard `wellmanifest.portal/menu/v1` (CORS read-only); `/api/menu` remains as compatibility alias.
-- `POST /api/portal/control` — standard `wellmanifest.portal/control/v1` request (`target{kind,id,scope?}`, `action`, `details?`, `confirmation:"explicit"`, `grant`), decision+receipt; denies with `PORTAL-*` codes.
+- `POST /api/portal/control` — request `wellmanifest.portal/control/v1` (grant required), response `wellmanifest.portal/control-decision/v1` (`target{kind,id,scope?}`, `action`, `details?`, `confirmation:"explicit"`, `grant`), decision+receipt; denies with `PORTAL-*` codes.
 - `GET /api/portal/report` — `wellmanifest.portal/report/v1` projection with `conformance` deviations.
 - `GET /healthz` — liveness. `GET /` — dashboard.
 
