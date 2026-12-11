@@ -120,7 +120,7 @@ def _swap_map(units: Sequence[str], run: Runner) -> dict[str, tuple[float, float
     out = run(
         ["systemctl", "--user", "show", *units, "-p", "Id",
          "-p", "MemorySwapCurrent", "-p", "MemoryCurrent", "-p", "CPUUsageNSec"],
-        10.0,
+        20.0,
     )
     values: dict[str, tuple[float, float]] = {}
 

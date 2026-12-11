@@ -203,7 +203,7 @@ def resources_snapshot() -> dict:
             "priorities": resources.PRIORITIES,
         }
 
-    return cached("resources", 5.0, build)
+    return cached("resources", 10.0, build)
 
 
 def resources_release(ids: list[str], *, confirm: bool) -> dict:
