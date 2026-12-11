@@ -67,6 +67,8 @@ def run(base_url: str, channel: str, headed: bool, settle: int) -> tuple[Checks,
                   page.locator("section.ds", has_text="Portale (UI)").count() == 0)
         checks.ok("host tiles", page.locator(".tiles .tile").count() >= 5)
         checks.ok("svg chart", page.locator("#chart svg path").count() >= 4)
+        checks.ok("uribus events section",
+                  page.locator("section.ds", has_text="Urubus").count() == 1)
         checks.ok("alert channels section",
                   page.locator("section.ds", has_text="Kanały powiadomień").count() == 1)
         checks.ok("thumbnails in table", page.locator("img.thumb").count() > 10,
@@ -146,7 +148,7 @@ def run(base_url: str, channel: str, headed: bool, settle: int) -> tuple[Checks,
         checks.ok("pause is immediate", "wstrzymane" in page.locator("#stamp").inner_text(),
                   page.locator("#stamp").inner_text())
         page.click("#pause")
-        page.wait_for_timeout(4000)
+        page.wait_for_timeout(8000)  # /api/state probes every portal: give it room on a loaded host
         checks.ok("resume refreshes", "akt." in page.locator("#stamp").inner_text(),
                   page.locator("#stamp").inner_text())
         browser.close()

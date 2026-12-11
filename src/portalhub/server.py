@@ -1805,7 +1805,8 @@ function render(){
   mount('vms',vmHtml);mount('prob',probHtml);mount('svc',svcHtml);mount('uribus',ubHtml());mount('sub',subHtml);
   mount('timers',timerHtml);mount('top',topHtml);
   mount('meta',`<div class="meta" style="margin-top:10px">${ur}${q?` · filtr aktywny: sekcje bez trafień są ukryte`:''}</div>`);
-  document.getElementById('stamp').textContent='akt. '+state.generated_at;
+  const stEl=document.getElementById('stamp');
+  if(stEl)stEl.textContent=PAUSED?'wstrzymane (❚❚ Pauza)':'akt. '+state.generated_at;
 }
 let CAPS={loopback:true,localNetwork:true,canUserActions:true,canSystemActions:true};
 async function loadCaps(){try{const r=await fetch('/api/whoami',{cache:'no-store'});if(r.ok)CAPS=await r.json()}catch(e){}}
