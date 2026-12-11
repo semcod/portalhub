@@ -25,7 +25,7 @@ The API exposes a read-only view of local portals, subdomains, host health and w
 <!-- docs:section details -->
 ## Zakres i rozwiązanie
 
-- `GET /api/menu` — compact CORS-enabled payload (`Access-Control-Allow-Origin: *`): `portahub.menu/v1` with portals (`name`, `kind`, `port`, `urls`, `status`, `title`), `vms.count`, VM pressure and host health. This is the contract consumed by `portalmenu` from any origin.
+- `GET /api/menu` — compact CORS-enabled payload from a background VMs snapshot (`vms.stale`, `vms.age_seconds`); never blocks on willmux latency (`Access-Control-Allow-Origin: *`): `portahub.menu/v1` with portals (`name`, `kind`, `port`, `urls`, `status`, `title`), `vms.count`, VM pressure and host health. This is the contract consumed by `portalmenu` from any origin.
 - `GET /api/state` — full read-only snapshot: portals, subdomains, containers, system, VMs. No CORS by design.
 - `POST /api/vms/action` — `{"id": "docker:name", "action": "freeze"}` proxied to willmux `/api/vms/{id}/action`; only actions reported by willmux are accepted (fail closed); denied unless the caller is loopback or `PORTALHUB_TOKEN` matches `X-Portahub-Token`.
 - `POST /api/system/action` — `{"unit": "...", "action": "start|stop|restart"}`; disabled until `PORTALHUB_UNITS` names the allowed user units and the same control gate passes.

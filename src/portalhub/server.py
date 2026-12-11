@@ -107,6 +107,45 @@ CURATED = {
 _cache: dict[str, object] = {}
 _lock = threading.Lock()
 
+_vms_lock = threading.Lock()
+_vms_refreshing = False
+_vms_state: dict = {"ok": False, "items": [], "resources": {}, "error": "warming", "stale": True}
+_vms_at = 0.0
+
+
+def _refresh_vms() -> None:
+    global _vms_refreshing, _vms_state, _vms_at
+    try:
+        data = willmux.fetch_vms()
+    except Exception as error:  # noqa: BLE001
+        data = {"ok": False, "items": [], "resources": {},
+                "error": f"{type(error).__name__}: {error}"}
+    with _vms_lock:
+        _vms_state = data
+        _vms_at = time.time()
+        _vms_refreshing = False
+
+
+def vms_snapshot(max_age: float = 10.0) -> dict:
+    """Return cached VMs immediately; refresh in the background when stale."""
+    global _vms_refreshing
+    with _vms_lock:
+        age = time.time() - _vms_at if _vms_at else None
+        stale = age is None or age >= max_age
+        if stale and not _vms_refreshing:
+            _vms_refreshing = True
+            threading.Thread(target=_refresh_vms, daemon=True).start()
+        return {**_vms_state, "stale": stale, "age_seconds": round(age, 1) if age else None}
+
+
+def _invalidate_vms() -> None:
+    global _vms_at
+    with _vms_lock:
+        _vms_at = 0.0
+    vms_snapshot(0.0)
+
+
+
 
 def run(cmd: list[str], timeout: float = 3.0) -> str:
     try:
@@ -482,7 +521,7 @@ def build_state() -> dict:
         subs = cached("subs", DISCOVERY_TTL, lambda: _probe_subdomains())
         containers = cached("containers", DISCOVERY_TTL, lambda: docker_ports()[1])
         system = cached("system", STATE_TTL, system_state)
-        vms = cached("vms", 10.0, willmux.fetch_vms)
+        vms = vms_snapshot()
     return {
         "generated_at": time.strftime("%H:%M:%S"),
         "host": {
@@ -560,7 +599,7 @@ def menu_state() -> dict:
     """Compact, cross-origin menu payload for portalmenu embeds."""
     rows = cached("portals", DISCOVERY_TTL, portal_rows)
     system = cached("system", STATE_TTL, system_state)
-    vms = cached("vms", 10.0, willmux.fetch_vms)
+    vms = vms_snapshot()
     portals = []
     for row in rows:
         if row["kind"] == "svc":
@@ -643,7 +682,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(403, "application/json", json.dumps({"ok": False, "error": "control denied (loopback or PORTALHUB_TOKEN required)"}))
                 return
             result = willmux.control_vm(str(payload.get("id") or ""), str(payload.get("action") or ""))
-            _cache.pop("vms", None)
+            _invalidate_vms()
             self._send(200 if result.get("ok") else 400, "application/json", json.dumps(result, ensure_ascii=False))
             return
         if self.path.startswith("/api/system/action"):
@@ -795,6 +834,7 @@ load();setInterval(load,10000);
 def serve(host: str | None = None, port: int | None = None) -> None:
     host = host or BIND
     port = port or PORT
+    vms_snapshot()  # warm VMs in the background
     server = ThreadingHTTPServer((host, port), Handler)
     print(f"Portalhub on http://{host}:{port}/", flush=True)
     server.serve_forever()

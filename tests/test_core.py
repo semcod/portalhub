@@ -57,9 +57,21 @@ def test_menu_state_shape(monkeypatch):
         "probe": {"status": 200, "title": "Demo"},
     }, {"name": "db", "kind": "svc", "port": 5432, "urls": [], "probe": {}}])
     monkeypatch.setattr(server, "system_state", lambda: {"load": {"load1": 1.0}, "memory": {"used_percent": 10.0}, "disk": {"free_gib": 20.0}})
-    monkeypatch.setattr(server.willmux, "fetch_vms", lambda **k: {"items": [{"id": "docker:a"}], "resources": {"pressure": "low"}, "error": None})
+    monkeypatch.setattr(server, "vms_snapshot", lambda max_age=10.0: {"items": [{"id": "docker:a"}], "resources": {"pressure": "low"}, "error": None, "stale": False, "age_seconds": 0.0})
     payload = server.menu_state()
     assert payload["schema"] == "portalhub.menu/v1"
     assert [p["name"] for p in payload["portals"]] == ["Demo UI"]
     assert payload["vms"]["count"] == 1
     assert payload["health"]["load1"] == 1.0
+
+
+def test_vms_snapshot_returns_cached_and_schedules_refresh(monkeypatch):
+    server._vms_state = {"ok": True, "items": [{"id": "docker:a"}], "resources": {}, "error": None}
+    server._vms_at = 0.0
+    server._vms_refreshing = False
+    started = []
+    monkeypatch.setattr(server.threading, "Thread", lambda *a, **k: type("T", (), {"start": lambda self: started.append(1)})())
+    data = server.vms_snapshot()
+    assert data["items"][0]["id"] == "docker:a"
+    assert data["stale"] is True
+    assert started
