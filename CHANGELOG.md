@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.3.2] - 2026-12-12
+
+### Features
+
+- Hysteresis band per threshold: `hysteresis` in the alert config overrides the
+  global `hysteresisPercent` for one trigger (e.g. `{"swap_percent": 25}`), so a
+  wide band on swap no longer loosens `load` as well.
+- Each alert in `/api/alerts` now reports `hysteresisPercent` and `band` in its own
+  unit, `/api/alerts` exposes a `próg → efektywne %` map, and the alerts table has
+  a **Pasmo histerezy** column.
+- The "Alerty zasobów" section has a per-threshold row of inputs with
+  **Zapisz pasma**; the value is persisted through `POST /api/alerts/config`.
+
+### Fixes
+
+- `POST /api/alerts/config` rejects an unknown threshold, a non-numeric band and a
+  value outside `0..100` with `400 {ok:false,error}` instead of an unhandled error.
+
 ## [0.3.1] - 2026-12-12
 
 ### Features

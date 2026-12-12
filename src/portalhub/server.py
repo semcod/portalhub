@@ -361,6 +361,23 @@ def openapi_document(host: str = "127.0.0.1", port: int = PORT) -> dict:
                     "responses": {"200": {"description": "alerts"}, "403": {"description": "control denied"}},
                 }
             },
+            "/api/alerts/config": {
+                "post": {
+                    "operationId": "portalhub_alerts_config",
+                    "summary": "Persist alert settings, including per-threshold hysteresis bands",
+                    "requestBody": {
+                        "required": True,
+                        "content": {"application/json": {"schema": {
+                            "type": "object",
+                            "properties": {
+                                "patch": {"type": "object", "description":
+                                          "e.g. {email:{enabled:true,to:...}} or {hysteresis:{swap_percent:25}}"}}}}},
+                    },
+                    "responses": {"200": {"description": "wellmanifest.portalhub/alerts/v1 with ok=true"},
+                                  "400": {"description": "invalid hysteresis band (0..100 per known threshold)"},
+                                  "403": {"description": "control denied"}},
+                }
+            },
             "/api/thumbs": {
                 "get": {
                     "operationId": "portalhub_thumbs_status",
@@ -1483,7 +1500,11 @@ class Handler(BaseHTTPRequestHandler):
             if not self._local_client():
                 self._send(403, "application/json", json.dumps({"ok": False, "error": "control denied"}))
                 return
-            cfg = notify.save_config(payload.get("patch") or payload or {})
+            try:
+                cfg = notify.save_config(payload.get("patch") or payload or {})
+            except ValueError as error:
+                self._send(400, "application/json", json.dumps({"ok": False, "error": str(error)}))
+                return
             body = notify.status(cached("system", STATE_TTL, system_state), cfg)
             body["ok"] = True
             self._send(200, "application/json", json.dumps(body, ensure_ascii=False))
@@ -1988,9 +2009,15 @@ function hostUsage(){const sys=(state&&state.system)||{};const m=sys.memory||{},
     ` <span class="um" title="PSI io avg10 — czy procesy czekają na dysk">${icon('io')}${io==null?'—':io+'%'}</span> `}
 function notifyHtml(){if(!ALERTS)return '';
   const al=ALERTS.alerts||[],ch=ALERTS.channels||{},hist=(ALERTS.history||[]).slice(-5);
+  const BAND_FIELDS=[['swap_percent','swap'],['available_gib','wolna RAM'],['disk_free_gib','dysk'],['load_per_cpu','load/CPU'],['psi_memory_avg10','PSI']];
+  const bandFields=()=>{const hy=ALERTS.hysteresis||{};
+    return BAND_FIELDS.map(([key,label])=>`<label class="meta" style="display:inline-flex;gap:4px;align-items:center">${esc(label)} `+
+      `<input type="number" min="0" max="100" step="1" id="hyst-${esc(key)}" value="${esc(String(hy[key]!=null?hy[key]:ALERTS.hysteresisPercent))}" style="width:64px">%</label>`).join(' ')};
+  window.bandFields=bandFields;
   const cols=[{key:'title',label:'Warunek',html:r=>`<b>${esc(r.title)}</b><div class="meta">${esc(r.code)}</div>`},
     {key:'detail',label:'Szczegóły'},{key:'value',label:'Wartość',html:r=>`<b>${esc(String(r.value))}${esc(r.unit)}</b>`},
     {key:'threshold',label:'Próg',html:r=>esc(String(r.threshold)+r.unit)},
+    {key:'band',label:'Pasmo histerezy',html:r=>`${esc(String(r.hysteresisPercent!=null?r.hysteresisPercent:'—'))}%<div class="meta">±${esc(String(r.band!=null?r.band:'—'))}${esc(r.unit||'')}</div>`},
     {key:'severity',label:'Waga',html:r=>`<span class="badge ${r.severity==='bad'?'bad':'warn'}">${esc(r.severity)}</span>`}];
   const sec=dsRender('notify',`Alerty zasobów — ${al.length?al.length+' aktywnych':'wszystko w normie'}`,al,cols,
     al.length?{status:{cls:'bad',text:al.length+' alertów'}}:{status:{cls:'ok',text:'brak alertów'}});
@@ -2013,12 +2040,21 @@ function notifyHtml(){if(!ALERTS)return '';
       <span class="meta">${(ch.email&&ch.email.ready)?('wyśle na '+esc(ch.email.to||'')):esc((ch.email||{}).reason||'SMTP nie skonfigurowany')}</span>
     </div>
     <div class="meta">progi: swap ${esc(ALERTS.thresholds.swap_percent)}% · wolna RAM ${esc(ALERTS.thresholds.available_gib)} GiB · dysk ${esc(ALERTS.thresholds.disk_free_gib)} GiB · load ${esc(ALERTS.thresholds.load_per_cpu)}/CPU · PSI ${esc(ALERTS.thresholds.psi_memory_avg10)}%</div>
+    <div class="links" style="margin:8px 0">${bandFields()}<button onclick="saveBands()">Zapisz pasma</button>
+      <span class="meta">pasmo = o ile wartość musi wrócić za próg, żeby alert wygasł (domyślnie ${esc(ALERTS.hysteresisPercent)}%)</span></div>
     ${hist.length?`<div class="meta" style="margin-top:6px">ostatnie wysyłki: ${hist.map(h=>esc(h.at||'')+' ('+((h.channels||[]).map(c=>c.channel).join(','))+')').join(' · ')}</div>`:''}
     </div></section>`;
   return sec+cfg;}
 async function saveAlertEmail(){trace('alert-email',(document.getElementById('alert-email')||{}).value||'');const el=document.getElementById('alert-email');const to=((el&&el.value)||'').trim();
   try{const r=await fetch('/api/alerts/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({patch:{email:{enabled:!!to,to:to}}})});
     const j=await r.json();if(!j.ok)alert(j.error||'nie zapisano');await loadAlerts();render()}catch(e){alert('błąd: '+e)}}
+async function saveBands(){const keys=['swap_percent','available_gib','disk_free_gib','load_per_cpu','psi_memory_avg10'];
+  const bands={};keys.forEach(k=>{const el=document.getElementById('hyst-'+k);if(el&&el.value!=='')bands[k]=Number(el.value)});
+  trace('alert-bands',JSON.stringify(bands));
+  try{const r=await fetch('/api/alerts/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({patch:{hysteresis:bands}})});
+    const j=await r.json();
+    if(!j.ok){alert(j.error||'nie zapisano');return}
+    await loadAlerts();render()}catch(e){alert('błąd: '+e)}}
 
 let VISIBLE=true;
 document.addEventListener('visibilitychange',()=>{VISIBLE=!document.hidden;
