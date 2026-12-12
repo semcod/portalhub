@@ -49,9 +49,15 @@ HTTP_PORTS = {
     18830, 18888, 18889, 18890, 19000,
 }
 
-# port -> (nazwa, rodzaj)  rodzaj: ui | api | ctl | svc
+#: kinds whose row gets an HTTP probe; a curated ``tool`` must be here or the menu
+#: would show it as a port without an answer.
+PROBED_KINDS = {"ui", "api", "ctl", "tool"}
+
+# port -> (nazwa, rodzaj)  rodzaj: ui | api | ctl | tool | svc
 CURATED = {
     18880: ("Portal Hub (to menu)", "ui"),
+    18881: ("Retire — decyzje o wygaszeniu", "tool"),
+    18882: ("Content — przegląd lockerless", "tool"),
     18081: ("Subactor Platform", "ui"),
     18443: ("Subactor Platform (TLS)", "ui"),
     7070: ("willmux / willpad", "ui"),
@@ -976,11 +982,11 @@ def portal_rows() -> list[dict]:
             "thumb": _row_thumb(urls),
             "probe": probe,
         })
-    order = {"ui": 0, "api": 1, "ctl": 2, "svc": 3}
+    order = {"ui": 0, "api": 1, "ctl": 2, "tool": 3, "svc": 4}
     rows.sort(key=lambda row: (order.get(row["kind"], 9), row["port"]))
     targets = [
         row for row in rows
-        if row["port"] in HTTP_PORTS or row["kind"] in {"ui", "api", "ctl"}
+        if row["port"] in HTTP_PORTS or row["kind"] in PROBED_KINDS
     ]
     with ThreadPoolExecutor(max_workers=20) as pool:
         futures = {
@@ -1075,24 +1081,42 @@ def _system_action(unit: str, action: str) -> dict:
             "stdout": proc.stdout[-4000:], "stderr": proc.stderr[-4000:]}
 
 
+def menu_portals(rows: list[dict]) -> list[dict]:
+    """Menu payload rows: every addressable entry plus the catalog group it belongs to.
+
+    Only a plain ``svc`` socket is dropped, so a curated ``tool`` such as retire or
+    content stays visible in the embeddable menu instead of disappearing with the
+    raw listeners.
+    """
+    portals = []
+    for row in rows:
+        if row.get("kind") == "svc":
+            continue
+        probe = row.get("probe") or {}
+        category = catalog.categorize(kind=str(row.get("kind") or "svc"),
+                                      name=str(row.get("name") or ""),
+                                      process=str(row.get("process") or ""),
+                                      container=row.get("container"),
+                                      probe=probe, port=row.get("port"))
+        portals.append({
+            "name": row.get("name"),
+            "kind": row.get("kind"),
+            "category": category,
+            "categoryLabel": dict(catalog.CATEGORIES).get(category, category),
+            "port": row.get("port"),
+            "urls": row.get("urls") or [],
+            "status": probe.get("status", 0),
+            "title": probe.get("title", ""),
+        })
+    return portals
+
+
 def menu_state() -> dict:
     """Compact, cross-origin menu payload for portalmenu embeds."""
     rows = cached("portals", DISCOVERY_TTL, portal_rows)
     system = cached("system", STATE_TTL, system_state)
     vms = vms_snapshot()
-    portals = []
-    for row in rows:
-        if row["kind"] == "svc":
-            continue
-        probe = row.get("probe") or {}
-        portals.append({
-            "name": row["name"],
-            "kind": row["kind"],
-            "port": row["port"],
-            "urls": row["urls"],
-            "status": probe.get("status", 0),
-            "title": probe.get("title", ""),
-        })
+    portals = menu_portals(rows)
     return {
         "schema": "wellmanifest.portal/menu/v1",
         "generated_at": time.strftime("%H:%M:%S"),

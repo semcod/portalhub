@@ -201,3 +201,55 @@ def test_stopped_row_never_shadows_a_listening_port():
     assert built["count"] == 1
     assert built["rows"][0].get("stopped") is not True
     assert "docker-start" not in built["rows"][0]["actions"]
+
+
+def test_companion_tools_get_their_own_group_next_to_the_services():
+    portals = [
+        _portal(18881, "Retire — decyzje o wygaszeniu", kind="tool", status=200),
+        _portal(18882, "Content — przegląd lockerless", kind="tool", status=200),
+        _portal(18880, "Portal Hub (to menu)", kind="ui", status=200),
+        _portal(5432, "c2004 postgres", kind="svc", process="postgres", container="c2004-postgres"),
+    ]
+    built = catalog.build(portals)
+    by_port = {row["port"]: row for row in built["rows"]}
+    assert by_port[18881]["category"] == "tools"
+    assert by_port[18882]["category"] == "tools"
+    assert by_port[18881]["categoryLabel"] == "Narzędzia"
+    # a tool answers HTTP, so it must not be reported as a port without an answer
+    assert by_port[18881]["web"] is True
+    assert "open" in by_port[18881]["actions"]
+    groups = [item["id"] for item in built["categories"]]
+    assert groups.index("tools") < groups.index("service")
+    assert [row["port"] for row in built["rows"] if row["category"] == "tools"] == [18881, 18882]
+
+
+def test_curated_ports_keep_retire_and_content_reachable_as_tools():
+    for port, expect in ((18881, "retire"), (18882, "content")):
+        name, kind = server.CURATED[port]
+        assert kind == "tool", f"port {port} must stay curated as a tool"
+        assert expect in name.lower()
+        # even with a 200 answer the kind wins, or the tool would hide among the APIs
+        assert catalog.categorize(kind=kind, name=name, probe={"status": 200}, port=port) == "tools"
+
+
+def test_a_curated_tool_is_probed_not_reported_as_a_silent_port():
+    # caught live: the menu showed retire/content with status 0 because only
+    # ui/api/ctl rows were probed
+    assert "tool" in server.PROBED_KINDS
+    assert {"ui", "api", "ctl"} <= server.PROBED_KINDS
+
+
+def test_menu_payload_keeps_tools_and_names_their_group():
+    rows = [
+        {"name": "Retire — decyzje o wygaszeniu", "kind": "tool", "port": 18881,
+         "probe": {"status": 200}, "urls": [{"label": "localhost", "url": "http://127.0.0.1:18881/"}]},
+        {"name": "Content — przegląd lockerless", "kind": "tool", "port": 18882,
+         "probe": {"status": 200}, "urls": [{"label": "localhost", "url": "http://127.0.0.1:18882/"}]},
+        {"name": "mqtt", "kind": "svc", "port": 18883, "probe": {}, "urls": []},
+    ]
+    menu = {row["port"]: row for row in server.menu_portals(rows)}
+    assert sorted(menu) == [18881, 18882]  # a plain socket stays out of the menu
+    assert menu[18881]["category"] == "tools"
+    assert menu[18881]["categoryLabel"] == "Narzędzia"
+    assert menu[18881]["status"] == 200
+    assert menu[18882]["urls"][0]["url"].endswith(":18882/")
