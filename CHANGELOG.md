@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.1] - 2026-12-12
+
+### Features
+
+- Thumbnail cache retention: `~/.cache/portalhub/thumbs` is now bounded by age
+  (`PORTALHUB_THUMB_RETENTION_DAYS`, default 7) and by total size
+  (`PORTALHUB_THUMB_CACHE_MAX_MB`, default 256 MiB), pruned at most once per
+  `PORTALHUB_THUMB_PRUNE_INTERVAL` (default 300 s) from `/api/thumbs`.
+- `/api/thumbs` reports `cache` (files, bytes, MB, age of the oldest file,
+  retention, limit) and `prune` (removed count, freed bytes, reasons `age`/`size`),
+  so the growth of the cache is observable instead of silent.
+
+### Fixes
+
+- Pruning touches only `*.png` inside the thumbnail directory, so a stray file in
+  the cache folder can never be deleted by the service.
+
 ## [0.3.0] - 2026-12-12
 
 ### Features

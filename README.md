@@ -113,6 +113,29 @@ Cel swapu: `PORTALHUB_SWAP_TARGET` (domyślnie 80%).
 
 ### Podglądy URL (miniatury, cache 10 min)
 
+#### Retencja cache: wiek + limit rozmiaru
+
+Katalog `~/.cache/portalhub/thumbs` nie rośnie w nieskończoność. Przy każdym
+`/api/thumbs` — nie częściej niż raz na `PORTALHUB_THUMB_PRUNE_INTERVAL`
+(domyślnie 300 s) — usuwane są pliki starsze niż `PORTALHUB_THUMB_RETENTION_DAYS`
+(domyślnie 7 dni), a następnie najstarsze pliki, dopóki katalog nie zmieści się
+w `PORTALHUB_THUMB_CACHE_MAX_MB` (domyślnie 256 MB).
+
+Odpowiedź `/api/thumbs` raportuje:
+
+```json
+{
+  "cache": {"files": 65, "bytes": 2200000, "megabytes": 2.098,
+            "oldestAgeSeconds": 3600.0, "retentionDays": 7.0, "limitMegabytes": 256.0},
+  "prune": {"removed": 0, "freedBytes": 0, "keptFiles": 65, "reasons": []}
+}
+```
+
+`prune` jest `null`, gdy interwał jeszcze nie minął (żadnego skanowania katalogu
+przy każdym żądaniu), a `reasons` mówi, co zadziałało: `age` albo `size`.
+Sprzątane są wyłącznie pliki `*.png` w tym katalogu — nic, czego usługa sama nie
+utworzyła.
+
 #### Przeglądarka miniatur (siatka 2 kolumn)
 
 #### Pasek karty: nazwa, akcje i ikony SVG

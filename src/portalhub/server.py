@@ -742,8 +742,14 @@ THUMB_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "po
 THUMB_TTL = float(os.environ.get("PORTALHUB_THUMB_TTL", "600"))
 THUMB_MAX = int(os.environ.get("PORTALHUB_THUMB_MAX", "4"))
 THUMB_ENABLED = os.environ.get("PORTALHUB_THUMBS", "1") != "0"
+#: A screenshot cache without retention grows until it fills the disk, so the
+#: directory is bounded twice: by the age of a file and by its total size.
+THUMB_RETENTION_DAYS = float(os.environ.get("PORTALHUB_THUMB_RETENTION_DAYS", "7"))
+THUMB_CACHE_MAX_MB = float(os.environ.get("PORTALHUB_THUMB_CACHE_MAX_MB", "256"))
+THUMB_PRUNE_INTERVAL = float(os.environ.get("PORTALHUB_THUMB_PRUNE_INTERVAL", "300"))
 _THUMB_INFLIGHT: set[str] = set()
 _THUMB_LOCK = threading.Lock()
+_THUMB_PRUNE_STATE: dict = {"at": 0.0, "result": None}
 
 
 def thumb_key(url: str) -> str:
@@ -802,8 +808,107 @@ def _capture_thumb(url: str) -> None:
             _THUMB_INFLIGHT.discard(key)
 
 
+def thumb_cache_stats() -> dict:
+    """What the cache occupies right now: files, bytes and the age of the oldest file."""
+    now = time.time()
+    files = 0
+    total = 0
+    oldest: float | None = None
+    try:
+        entries = list(THUMB_DIR.glob("*.png"))
+    except OSError:
+        entries = []
+    for entry in entries:
+        try:
+            stat = entry.stat()
+        except OSError:
+            continue
+        files += 1
+        total += stat.st_size
+        age = now - stat.st_mtime
+        oldest = age if oldest is None else max(oldest, age)
+    return {
+        "dir": str(THUMB_DIR),
+        "files": files,
+        "bytes": total,
+        "megabytes": round(total / (1024 * 1024), 3),
+        "oldestAgeSeconds": round(oldest, 1) if oldest is not None else None,
+        "retentionDays": THUMB_RETENTION_DAYS,
+        "limitMegabytes": THUMB_CACHE_MAX_MB,
+    }
+
+
+def thumb_prune(*, now: float | None = None) -> dict:
+    """Bound the cache: drop files past their retention, then the oldest until it fits.
+
+    Only ``*.png`` inside :data:`THUMB_DIR` is touched, so the function cannot delete
+    anything the service did not create itself.
+    """
+    now = now if now is not None else time.time()
+    max_age = THUMB_RETENTION_DAYS * 86400.0
+    limit = THUMB_CACHE_MAX_MB * 1024 * 1024
+    try:
+        entries = list(THUMB_DIR.glob("*.png"))
+    except OSError:
+        entries = []
+    kept: list[tuple[float, int, Path]] = []
+    removed = 0
+    freed = 0
+    reasons: list[str] = []
+    for entry in entries:
+        try:
+            stat = entry.stat()
+        except OSError:
+            continue
+        if max_age > 0 and now - stat.st_mtime > max_age:
+            try:
+                entry.unlink()
+            except OSError:
+                kept.append((stat.st_mtime, stat.st_size, entry))
+                continue
+            removed += 1
+            freed += stat.st_size
+            reasons.append("age")
+        else:
+            kept.append((stat.st_mtime, stat.st_size, entry))
+    total = sum(size for _, size, _ in kept)
+    if limit > 0:
+        for _, size, entry in sorted(kept):  # oldest first
+            if total <= limit:
+                break
+            try:
+                entry.unlink()
+            except OSError:
+                continue
+            removed += 1
+            freed += size
+            total -= size
+            reasons.append("size")
+    return {
+        "removed": removed,
+        "freedBytes": freed,
+        "keptFiles": len(list(THUMB_DIR.glob("*.png"))) if THUMB_DIR.exists() else 0,
+        "reasons": sorted(set(reasons)),
+    }
+
+
+def prune_thumb_cache(*, now: float | None = None) -> dict | None:
+    """Run :func:`thumb_prune` at most once per :data:`THUMB_PRUNE_INTERVAL`."""
+    now = now if now is not None else time.time()
+    with _THUMB_LOCK:
+        last = float(_THUMB_PRUNE_STATE.get("at") or 0.0)
+        if now - last < THUMB_PRUNE_INTERVAL:
+            return None
+        _THUMB_PRUNE_STATE["at"] = now
+    result = thumb_prune(now=now)
+    with _THUMB_LOCK:
+        _THUMB_PRUNE_STATE["result"] = result
+    return result
+
+
 def thumbs_snapshot(*, urls: list[str] | None = None, capture: bool = True) -> dict:
     """Statuses for the given URLs; starts at most THUMB_MAX captures per call."""
+    pruned = prune_thumb_cache()
     candidates = [u for u in (urls or []) if u and _thumb_allowed(u)]
     statuses = [thumb_status(url) for url in candidates]
     started = 0
@@ -825,6 +930,8 @@ def thumbs_snapshot(*, urls: list[str] | None = None, capture: bool = True) -> d
         "enabled": THUMB_ENABLED,
         "ttlSeconds": THUMB_TTL,
         "started": started,
+        "cache": thumb_cache_stats(),
+        "prune": pruned,
         "items": statuses,
     }
 
