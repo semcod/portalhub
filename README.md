@@ -432,6 +432,20 @@ zgłaszał alert i powrót do normy na przemian, a głos odzywał się co kilkad
 sekund. Teraz: alert → cisza w paśmie → jedna wiadomość o powrocie dopiero po
 zejsciu poniżej `próg − pasmo`.
 
+#### Pasmo per próg (konfigurowalne)
+
+Pasmo można ustawić **osobno dla każdego progu**; globalne 15 % zostaje wartością
+domyślną dla progów bez własnego wpisu. W sekcji „Alerty zasobów” jest wiersz
+`swap __% · wolna RAM __% · dysk __% · load/CPU __% · PSI __%` i przycisk
+**Zapisz pasma**; kolumna **Pasmo histerezy** w tabeli pokazuje, ile procent i ile
+jednostek (`±X%`, `±Y GiB`) obowiązuje przy danym alercie.
+
+Zapis idzie przez `POST /api/alerts/config` z `{"patch": {"hysteresis": {"swap_percent": 25}}}`;
+walidacja odrzuca nieznany próg (400), wartość spoza `0..100` i wartość nieliczbową.
+Odpowiedź `/api/alerts` zawiera `hysteresisPercent` (globalne) oraz `hysteresis`
+(mapę `próg → efektywne %`), a każdy alert w `alerts[]` niesie `hysteresisPercent`
+i `band` w swojej jednostce.
+
 ### Katalog usług: jedna tabela, zero duplikatów
 
 Cztery nakładające się tabele („Portale (UI)”, „API i usługi”, „Sterowanie”,

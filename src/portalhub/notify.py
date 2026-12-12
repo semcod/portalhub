@@ -46,6 +46,8 @@ DEFAULTS: dict = {
         "user": "",
     },
     "hysteresisPercent": 15.0,
+    #: per-threshold override; an empty map means every trigger uses the global band
+    "hysteresis": {},
     "cooldownSeconds": 300,
     "renotifySeconds": 1800,
 }
@@ -96,7 +98,24 @@ def load_config() -> dict:
 
 def save_config(patch: dict) -> dict:
     """Merge a patch into the config file (0600). Secrets stay out of Git."""
-    cfg = _merge(load_config(), patch or {})
+    patch = dict(patch or {})
+    if "hysteresis" in patch and not isinstance(patch["hysteresis"], dict):
+        raise ValueError("hysteresis must be a map of threshold -> percent")
+    bands = {}
+    for key, raw in (patch.get("hysteresis") or {}).items():
+        if key not in DEFAULTS["thresholds"]:
+            raise ValueError("unknown threshold %r (use one of: %s)"
+                             % (key, ", ".join(sorted(DEFAULTS["thresholds"]))))
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            raise ValueError("hysteresis for %r must be a number" % key) from None
+        if value < 0 or value > 100:
+            raise ValueError("hysteresis for %r must be within 0..100%%" % key)
+        bands[key] = round(value, 2)
+    if "hysteresis" in patch:
+        patch["hysteresis"] = bands
+    cfg = _merge(load_config(), patch)
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     CONFIG_PATH.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
     try:
@@ -129,6 +148,8 @@ def evaluate(system: dict, cfg: dict | None = None) -> list[dict]:
             "threshold": threshold,
             "unit": unit,
             "severity": severity,
+            "hysteresisPercent": round(hysteresis_percent(code, cfg), 2),
+            "band": round(hysteresis_band(code, cfg), 3),
             "speech": "%s. %s." % (title, detail),
         })
 
@@ -183,17 +204,42 @@ def metric_of(system: dict, code: str) -> float | None:
         return None
 
 
+def hysteresis_percent(code: str, cfg: dict) -> float:
+    """The band for one trigger: a per-threshold value wins over the global default."""
+    key = (_METRIC.get(code) or ("", "", ""))[2]
+    overrides = cfg.get("hysteresis") or {}
+    raw = overrides.get(key, cfg.get("hysteresisPercent", 15.0))
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        value = float(cfg.get("hysteresisPercent", 15.0))
+    return max(0.0, value)
+
+
+def hysteresis_band(code: str, cfg: dict) -> float:
+    """Absolute width of the dead band around one trigger's threshold."""
+    if code not in _METRIC:
+        return 0.0
+    thresholds = cfg.get("thresholds") or {}
+    try:
+        threshold = float(thresholds.get(_METRIC[code][2], 0) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return abs(threshold) * hysteresis_percent(code, cfg) / 100.0
+
+
 def cleared(code: str, system: dict, cfg: dict) -> bool:
     """Hysteresis: an alert must leave the band, not just touch the threshold.
 
     Without this a metric sitting on the threshold (load around 2/CPU, swap
-    around 90%) re-fires every sample and the recovery line follows it.
+    around 90%) re-fires every sample and the recovery line follows it. The band
+    is per trigger, so swap can be wide while load stays tight.
     """
     value = metric_of(system, code)
     threshold = float((cfg.get("thresholds") or {}).get(_METRIC[code][2], 0) or 0)
     if value is None or not threshold:
         return True
-    band = abs(threshold) * float(cfg.get("hysteresisPercent", 15.0)) / 100.0
+    band = hysteresis_band(code, cfg)
     lower_is_worse = code in {"mem-low", "disk-low"}
     if lower_is_worse:
         return value > threshold + band
@@ -449,6 +495,10 @@ def status(system: dict | None = None, cfg: dict | None = None) -> dict:
         },
         "cooldownSeconds": cfg["cooldownSeconds"],
         "renotifySeconds": cfg["renotifySeconds"],
+        "hysteresisPercent": cfg.get("hysteresisPercent", 15.0),
+        # key -> effective percent, so the UI can show the band each trigger uses
+        "hysteresis": {key: round(hysteresis_percent(code, cfg), 2)
+                       for key, code in {spec[2]: spec_code for spec_code, spec in _METRIC.items()}.items()},
         "history": _dedupe_history((state.get("history") or [])[-5:] + _HISTORY[-5:]),
         "configPath": str(CONFIG_PATH),
     }

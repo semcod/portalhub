@@ -178,7 +178,69 @@ def test_a_host_without_a_speech_binary_reports_voice_not_ready(monkeypatch, tmp
     assert status["alerts"] == []
 
 
-def test_config_file_roundtrip_is_private(monkeypatch, tmp_path):
+def test_a_threshold_can_carry_its_own_hysteresis_band(monkeypatch, tmp_path):
+    monkeypatch.setattr(notify, "STATE_PATH", tmp_path / "notify-state.json")
+    monkeypatch.setattr(notify, "CONFIG_PATH", tmp_path / "notify.json")
+    cfg = notify.load_config()
+    # the global band stays the default
+    assert notify.hysteresis_percent("swap-high", cfg) == 15.0
+    cfg["hysteresis"] = {"swap_percent": 40.0}
+    assert notify.hysteresis_percent("swap-high", cfg) == 40.0
+    assert notify.hysteresis_band("swap-high", cfg) == 36.0  # 40 % of the 90 % threshold
+    # a trigger without its own band keeps the global one
+    assert notify.hysteresis_percent("load-high", cfg) == 15.0
+
+
+def test_recovery_follows_the_per_threshold_band(monkeypatch, tmp_path):
+    monkeypatch.setattr(notify, "STATE_PATH", tmp_path / "notify-state.json")
+    monkeypatch.setattr(notify, "CONFIG_PATH", tmp_path / "notify.json")
+    cfg = notify.load_config()
+    cfg["hysteresis"] = {"swap_percent": 5.0}
+    # 87 % is below the 90 % threshold but inside the 5 % band (85.5 %), so it is not cleared
+    assert notify.cleared("swap-high", _system(swap=87.0), cfg) is False
+    assert notify.cleared("swap-high", _system(swap=85.0), cfg) is True
+    cfg["hysteresis"] = {"swap_percent": 20.0}   # band 18 % -> 72 %
+    assert notify.cleared("swap-high", _system(swap=80.0), cfg) is False
+    assert notify.cleared("swap-high", _system(swap=70.0), cfg) is True
+
+
+def test_every_alert_reports_the_band_it_uses(monkeypatch, tmp_path):
+    monkeypatch.setattr(notify, "STATE_PATH", tmp_path / "notify-state.json")
+    monkeypatch.setattr(notify, "CONFIG_PATH", tmp_path / "notify.json")
+    cfg = notify.load_config()
+    cfg["hysteresis"] = {"swap_percent": 20.0}
+    alerts = {alert["code"]: alert for alert in notify.evaluate(_system(swap=95.0, per_cpu=3.0), cfg)}
+    assert alerts["swap-high"]["hysteresisPercent"] == 20.0
+    assert alerts["swap-high"]["band"] == 18.0
+    assert alerts["load-high"]["hysteresisPercent"] == 15.0
+    assert alerts["load-high"]["band"] == 0.3  # 15 % of 2.0 per CPU
+
+
+def test_status_exposes_the_effective_band_per_threshold(monkeypatch, tmp_path):
+    monkeypatch.setattr(notify, "STATE_PATH", tmp_path / "notify-state.json")
+    monkeypatch.setattr(notify, "CONFIG_PATH", tmp_path / "notify.json")
+    monkeypatch.setattr(notify, "_voice_command", lambda: None)
+    cfg = notify.load_config()
+    cfg["hysteresis"] = {"disk_free_gib": 30.0}
+    status = notify.status(_system(swap=10.0), cfg)
+    assert status["hysteresis"]["disk_free_gib"] == 30.0
+    assert status["hysteresis"]["swap_percent"] == 15.0
+    assert set(status["hysteresis"]) == set(notify.DEFAULTS["thresholds"])
+
+
+def test_saving_a_band_validates_the_threshold_and_the_range(monkeypatch, tmp_path):
+    monkeypatch.setattr(notify, "CONFIG_PATH", tmp_path / "notify.json")
+    saved = notify.save_config({"hysteresis": {"swap_percent": 25}})
+    assert saved["hysteresis"]["swap_percent"] == 25.0
+    assert notify.load_config()["hysteresis"]["swap_percent"] == 25.0
+    for bad in ({"hysteresis": {"no_such_threshold": 10}}, {"hysteresis": {"swap_percent": -1}},
+                {"hysteresis": {"swap_percent": 101}}, {"hysteresis": {"swap_percent": "x"}},
+                {"hysteresis": [["swap_percent", 5]]}):
+        try:
+            notify.save_config(bad)
+        except ValueError:
+            continue
+        raise AssertionError("expected ValueError for %r" % (bad,))
     path = tmp_path / "cfg" / "notify.json"
     for name in ("PORTALHUB_ALERT_EMAIL", "PORTALHUB_SMTP_HOST", "PORTALHUB_SMTP_USER",
                  "PORTALHUB_SMTP_FROM", "PORTALHUB_SMTP_PORT", "PORTALHUB_NOTIFY", "PORTALHUB_VOICE"):
