@@ -155,13 +155,27 @@ def test_dry_run_never_marks_state_or_sends(monkeypatch, tmp_path):
 def test_status_reports_channels_and_thresholds(monkeypatch, tmp_path):
     monkeypatch.setattr(notify, "STATE_PATH", tmp_path / "notify-state.json")
     monkeypatch.setattr(notify, "CONFIG_PATH", tmp_path / "notify.json")
+    # A runner has no speech synthesiser installed, so the channel's readiness must
+    # be injected: asserting the host's binaries made this test fail only in CI.
+    monkeypatch.setattr(notify, "_voice_command", lambda: (["spd-say", "-w", "-l", "pl"], "spd-say"))
     status = notify.status(_system(swap=93.0))
     assert status["schema"] == "wellmanifest.portalhub/alerts/v1"
     assert [a["code"] for a in status["alerts"]] == ["swap-high"]
     assert set(status["channels"]) == {"voice", "desktop", "email"}
-    assert status["channels"]["voice"]["ready"] is True  # spd-say or espeak-ng on PATH
+    assert status["channels"]["voice"]["ready"] is True
+    assert status["channels"]["voice"]["via"] == "spd-say"
     assert status["channels"]["email"]["enabled"] is False
     assert status["thresholds"]["swap_percent"] == 90.0
+
+
+def test_a_host_without_a_speech_binary_reports_voice_not_ready(monkeypatch, tmp_path):
+    monkeypatch.setattr(notify, "STATE_PATH", tmp_path / "notify-state.json")
+    monkeypatch.setattr(notify, "CONFIG_PATH", tmp_path / "notify.json")
+    monkeypatch.setattr(notify, "_voice_command", lambda: None)
+    status = notify.status(_system(swap=10.0))
+    assert status["channels"]["voice"]["ready"] is False
+    # the alert itself is still reported, only the delivery channel is unavailable
+    assert status["alerts"] == []
 
 
 def test_config_file_roundtrip_is_private(monkeypatch, tmp_path):
