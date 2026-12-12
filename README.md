@@ -421,10 +421,11 @@ port** (`wellmanifest.portalhub/catalog/v1`), z kategorią i rodzinnym produktem
 | Aplikacje TUI | programy terminalowe nasłuchujące na porcie (htop, cline, tmux…) |
 | API i usługi | backendy HTTP |
 | Sterowanie | panele kontrolne |
+| Narzędzia | kurowane narzędzia towarzyszące (`retire` :18881, `content` :18882) — rodzaj `tool` wygrywa z odpowiedzią HTTP, więc narzędzie nie chowa się w „API i usługi” |
 | Usługi systemowe | porty < 1024, kontenery bez HTTP |
 | Surowe porty | efemeryczne python/ssh bez jednostki i bez kontenera |
 
-- **Chipsy kategorii** (`Wszystkie · GUI · TUI · API · Sterowanie · Usługi · Surowe`)
+- **Chipsy kategorii** (`Wszystkie · GUI · TUI · API · Sterowanie · Narzędzia · Usługi · Surowe`)
   filtrują jedną tabelę — nie tworzą kopii wierszy,
 - **`grupuj:` kategoria | rodzina produktu | status** — ta sama tabela, inna
   kolejność: „rodzina produktu” stawia obok siebie `nlp2dsl`, `connect`,

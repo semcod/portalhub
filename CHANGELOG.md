@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.3.0] - 2026-12-12
+
+### Features
+
+- New `Narzędzia` ("tools") catalog group with a first-class `tool` kind: a
+  curated companion tool wins over its HTTP answer, so `retire` (:18881) and
+  `content` (:18882) are visible in the service catalog and in the embeddable
+  menu (`/api/portal/menu` now carries `category`/`categoryLabel` per entry)
+  instead of hiding among the APIs.
+- `menu_portals()` is a pure, testable projection, so the menu payload no longer
+  needs a live socket scan to be verified.
+
+### Fixes
+
+- A curated `tool` row is counted as a web service, so it cannot be reported as
+  a port without an answer.
+
 ## [0.2.9] - 2026-12-12
 
 ### Features

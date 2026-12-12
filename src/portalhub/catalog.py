@@ -17,6 +17,7 @@ CATEGORIES: list[tuple[str, str]] = [
     ("tui", "Aplikacje TUI"),
     ("api", "API i usługi"),
     ("ctl", "Sterowanie"),
+    ("tools", "Narzędzia"),
     ("service", "Usługi systemowe"),
     ("raw", "Surowe porty"),
 ]
@@ -77,6 +78,11 @@ def categorize(*, kind: str, name: str, process: str = "", container: str | None
         return "gui"
     if kind == "ctl":
         return "ctl"
+    # A curated companion tool answers HTTP, so the kind must win over the probe:
+    # otherwise retire/content would vanish into "API i usługi" and never be found
+    # in the "Narzędzia" group the menu offers.
+    if kind == "tool":
+        return "tools"
     if kind == "api":
         return "api"
     if kind == "ui":
@@ -149,7 +155,7 @@ def build(portals: list[dict], owners: dict[int, dict] | None = None,
                               probe=portal.get("probe"), port=port)
         urls = portal.get("urls") or []
         # a VNC/X11 port is a GUI without HTTP: it must not be counted as "no answer"
-        web = category in {"api", "ctl"} or (category == "gui" and not _looks(
+        web = category in {"api", "ctl", "tools"} or (category == "gui" and not _looks(
             str(portal.get("process") or ""), portal.get("container"), GUI_TOKENS))
         rows.append({
             "web": web,
