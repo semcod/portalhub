@@ -1,0 +1,74 @@
+{
+  "authority": "catalog_only_no_execution_grant",
+  "entries": [
+    {
+      "content_sha256": "sha256:88278bcb9c516e0fd04c1764d35ddda5983f02fa9e2a174a8f8cff883b9da196",
+      "effects": [
+        "read"
+      ],
+      "id": "PORTALHUB-CATALOG-001",
+      "scheme": "poa-process",
+      "source_id": "ERROR_CODES",
+      "source_kind": "poa-process",
+      "source_path": "errors/catalog.v1.json",
+      "uri": "poa-process://PORTALHUB-CATALOG-001"
+    },
+    {
+      "content_sha256": "sha256:88278bcb9c516e0fd04c1764d35ddda5983f02fa9e2a174a8f8cff883b9da196",
+      "effects": [
+        "read"
+      ],
+      "id": "PORTALHUB-CONTROL-001",
+      "scheme": "poa-process",
+      "source_id": "ERROR_CODES",
+      "source_kind": "poa-process",
+      "source_path": "errors/catalog.v1.json",
+      "uri": "poa-process://PORTALHUB-CONTROL-001"
+    },
+    {
+      "content_sha256": "sha256:88278bcb9c516e0fd04c1764d35ddda5983f02fa9e2a174a8f8cff883b9da196",
+      "effects": [
+        "read"
+      ],
+      "id": "PORTALHUB-NOTIFY-001",
+      "scheme": "poa-process",
+      "source_id": "ERROR_CODES",
+      "source_kind": "poa-process",
+      "source_path": "errors/catalog.v1.json",
+      "uri": "poa-process://PORTALHUB-NOTIFY-001"
+    },
+    {
+      "content_sha256": "sha256:88278bcb9c516e0fd04c1764d35ddda5983f02fa9e2a174a8f8cff883b9da196",
+      "effects": [
+        "read"
+      ],
+      "id": "PORTALHUB-THUMB-001",
+      "scheme": "poa-process",
+      "source_id": "ERROR_CODES",
+      "source_kind": "poa-process",
+      "source_path": "errors/catalog.v1.json",
+      "uri": "poa-process://PORTALHUB-THUMB-001"
+    },
+    {
+      "content_sha256": "sha256:88278bcb9c516e0fd04c1764d35ddda5983f02fa9e2a174a8f8cff883b9da196",
+      "effects": [
+        "read"
+      ],
+      "id": "PORTALHUB-WILLMUX-001",
+      "scheme": "poa-process",
+      "source_id": "ERROR_CODES",
+      "source_kind": "poa-process",
+      "source_path": "errors/catalog.v1.json",
+      "uri": "poa-process://PORTALHUB-WILLMUX-001"
+    }
+  ],
+  "entry_count": 5,
+  "generated_by": "wellmanifest-registry/0.1.0",
+  "grants_execution_authority": false,
+  "projection_id": "ERROR_CATALOG_V1",
+  "schema": "wellmanifest.registry/projection/v1",
+  "source_dsl": "errors/error-catalog.registry.policy",
+  "spec_sha256": "sha256:f32ee639ee964cd1a759bba5bb433f9ea4b87f7c0978e748c4ecfb32419d3342",
+  "target_schema": "wellmanifest.poa/registry/v1",
+  "ttl": null
+}
