@@ -327,6 +327,25 @@ def openapi_document(host: str = "127.0.0.1", port: int = PORT) -> dict:
                     "responses": {"200": {"description": "wellmanifest.portalhub/catalog/v1"}},
                 }
             },
+            "/api/portal/menu": {
+                "get": {
+                    "operationId": "portalhub_public_navigation",
+                    "summary": "Public PersonAuth navigation",
+                    "responses": {
+                        "200": {"description": "wellmanifest.portal/menu/v1"},
+                        "503": {"description": "PersonAuth catalogue unavailable"},
+                    },
+                }
+            },
+            "/api/menu": {
+                "get": {
+                    "operationId": "portalhub_legacy_local_menu",
+                    "summary": "Legacy compatibility view of the local host",
+                    "deprecated": True,
+                    "description": "For host inventory use /api/services. For public navigation use /api/portal/menu.",
+                    "responses": {"200": {"description": "Legacy compatibility payload"}},
+                }
+            },
             "/api/services/action": {
                 "post": {
                     "operationId": "portalhub_services_action",
@@ -1237,7 +1256,8 @@ def menu_portals(rows: list[dict]) -> list[dict]:
 
 PERSONAUTH_MENU_URL = "https://personauth.com/api/v1/portal/menu"
 PORTAL_HEADER = (
-    '<portal-menu inline data-layout="header" data-title="Portale PersonAuth"></portal-menu>'
+    '<portal-menu inline data-layout="header" data-title="Portale PersonAuth" '
+    'data-menu-path="/api/portal/menu"></portal-menu>'
     '<script src="/portalmenu.js" defer></script>'
 )
 
@@ -1256,7 +1276,7 @@ def with_portal_header(html: str) -> str:
 
 
 def menu_state() -> dict:
-    """Compact, cross-origin menu payload for portalmenu embeds."""
+    """Preserve the historical local menu shape for existing clients."""
     rows = cached("portals", DISCOVERY_TTL, portal_rows)
     system = cached("system", STATE_TTL, system_state)
     vms = vms_snapshot()

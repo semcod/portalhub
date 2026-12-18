@@ -19,6 +19,7 @@
   .status{color:#8b98a5}
   `;
   const MENU_URL = 'https://personauth.com/api/v1/portal/menu';
+  const scriptNonce = document.currentScript?.nonce;
 
   function element(tag, text = '') {
     const node = document.createElement(tag);
@@ -45,6 +46,27 @@
     return link;
   }
 
+  async function loadLinks(menuPath, kinds = []) {
+    let url = MENU_URL;
+    const options = { credentials: 'omit' };
+    if (menuPath !== null && menuPath !== undefined) {
+      const local = new URL(menuPath, location.origin);
+      if (!menuPath.startsWith('/') || local.origin !== location.origin || local.username || local.password) {
+        throw new Error('Expected a same-origin menu path');
+      }
+      url = local.href;
+      options.redirect = 'error';
+    }
+    const response = await fetch(url, options);
+    if (!response.ok) throw new Error('Menu unavailable');
+    const menu = await response.json();
+    if (menu.schema !== 'wellmanifest.portal/menu/v1' || !Array.isArray(menu.portals)) throw new Error('Invalid menu');
+    return menu.portals
+      .filter(portal => !kinds.length || kinds.includes(portal?.kind))
+      .map(portalLink)
+      .filter(Boolean);
+  }
+
   class PortalMenu extends HTMLElement {
     connectedCallback() {
       if (!this.shadowRoot) this.mount();
@@ -62,6 +84,8 @@
       this.kinds = (this.getAttribute('data-kinds') || '').split(',').map(kind => kind.trim()).filter(Boolean);
       const root = this.attachShadow({ mode: 'open' });
       const style = element('style', CSS);
+      const nonce = this.nonce || scriptNonce;
+      if (nonce) style.nonce = nonce;
       this.button = element('button', title);
       this.button.type = 'button';
       this.button.className = 'btn';
@@ -99,14 +123,7 @@
       if (this.loading) return;
       this.loading = true;
       try {
-        const response = await fetch(MENU_URL, { credentials: 'omit' });
-        if (!response.ok) throw new Error('Menu unavailable');
-        const menu = await response.json();
-        if (menu.schema !== 'wellmanifest.portal/menu/v1' || !Array.isArray(menu.portals)) throw new Error('Invalid menu');
-        const links = menu.portals
-          .filter(portal => !this.kinds.length || this.kinds.includes(portal?.kind))
-          .map(portalLink)
-          .filter(Boolean);
+        const links = await loadLinks(this.getAttribute('data-menu-path'), this.kinds);
         this.links.replaceChildren(...links);
         this.filter(this.search.value);
         this.status.textContent = links.length ? '' : 'Brak portali.';
@@ -123,12 +140,13 @@
     }
   }
   if (!customElements.get('portal-menu')) customElements.define('portal-menu', PortalMenu);
-  window.PortalMenu = { version: '0.1.0', create(options = {}) {
+  window.PortalMenu = { version: '0.1.0', loadLinks, create(options = {}) {
     const el = document.createElement('portal-menu');
     if (options.hub) el.setAttribute('data-portalmenu-hub', options.hub);
     if (options.inline) el.setAttribute('data-inline', '1');
     if (options.layout) el.setAttribute('data-layout', options.layout);
     if (options.title) el.setAttribute('data-title', options.title);
+    if (options.menuPath !== undefined) el.setAttribute('data-menu-path', options.menuPath);
     document.body.appendChild(el); return el;
   }};
   function auto() {
@@ -136,9 +154,10 @@
       if (script.dataset.portalmenuDone) return;
       script.dataset.portalmenuDone = '1';
       const el = document.createElement('portal-menu');
-      ['data-portalmenu-hub', 'data-position', 'data-theme', 'data-title', 'data-inline', 'data-layout', 'data-kinds'].forEach(attr => {
+      ['data-portalmenu-hub', 'data-position', 'data-theme', 'data-title', 'data-inline', 'data-layout', 'data-kinds', 'data-menu-path'].forEach(attr => {
         if (script.hasAttribute(attr)) el.setAttribute(attr, script.getAttribute(attr));
       });
+      if (script.nonce) el.nonce = script.nonce;
       document.body.appendChild(el);
     });
   }
