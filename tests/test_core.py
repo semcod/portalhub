@@ -96,6 +96,13 @@ def test_menu_state_shape(monkeypatch):
     assert payload["health"]["load1"] == 1.0
 
 
+def test_menu_discovery_labels_legacy_and_canonical_routes():
+    paths = server.openapi_document()["paths"]
+    assert paths["/api/menu"]["get"]["deprecated"] is True
+    assert paths["/api/portal/menu"]["get"]["responses"]["200"]["description"] == "wellmanifest.portal/menu/v1"
+    assert paths["/api/services"]["get"]["responses"]["200"]["description"] == "wellmanifest.portalhub/catalog/v1"
+
+
 def test_vms_snapshot_returns_cached_and_schedules_refresh(monkeypatch):
     server._vms_state = {"ok": True, "items": [{"id": "docker:a"}], "resources": {}, "error": None}
     server._vms_at = 0.0
@@ -137,7 +144,9 @@ def test_portalmenu_asset_is_packaged():
 
 def test_integrations_page_mentions_hub_asset():
     from portalhub.integrations_page import INTEGRATIONS_HTML
-    assert "/portalmenu.js" in INTEGRATIONS_HTML and "data-portalmenu-hub" in INTEGRATIONS_HTML
+    assert "/portalmenu.js" in INTEGRATIONS_HTML and "data-portalmenu" in INTEGRATIONS_HTML
+    assert "fetch('/api/services')" in INTEGRATIONS_HTML
+    assert 'data-menu-path="/api/portal/menu"' in server.with_portal_header(INTEGRATIONS_HTML)
 
 
 def test_portal_control_requires_standard_fields():

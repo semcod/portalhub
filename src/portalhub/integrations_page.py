@@ -6,12 +6,12 @@ body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,Sego
 .nm{font-weight:650}.meta{color:var(--dim);font-size:11px}code{display:block;white-space:pre-wrap;background:#0b1118;border:1px solid var(--line);border-radius:8px;padding:8px;font-size:11px;margin:6px 0}
 button{background:#1b2634;border:1px solid var(--line);color:var(--tx);border-radius:6px;padding:3px 8px;cursor:pointer}button:hover{border-color:var(--acc)}</style></head><body>
 <header><a href="/">← portalhub</a><h1>Integracje portalmenu</h1><span class="meta">jedna linia do layoutu każdego UI</span></header>
-<main><p>Widget jest serwowany przez ten hub pod <code style="display:inline">/portalmenu.js</code>. Wklej snippet do layoutu portalu; API nie potrzebują widgetu (korzystają z <code style="display:inline">GET /api/menu</code>).</p><div id="app" class="meta">Ładowanie…</div></main>
+<main><p>Menu PersonAuth korzysta z <a href="/api/portal/menu">/api/portal/menu</a>. Lokalny inwentarz hosta jest dostępny pod <a href="/api/services">/api/services</a>.</p><div id="app" class="meta">Ładowanie…</div></main>
 <script>
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-fetch('/api/menu').then(r=>r.json()).then(d=>{
- const hub=location.origin; const portals=(d.portals||[]).filter(p=>p.kind==='ui');
- const tag=`<script src="${hub}/portalmenu.js" data-portalmenu-hub="${hub}" data-position="bottom-right" defer><\\/script>`;
+fetch('/api/services').then(r=>r.json()).then(d=>{
+ const hub=location.origin; const portals=(d.rows||[]).filter(p=>p.kind==='ui');
+ const tag=`<script src="${hub}/portalmenu.js" data-portalmenu defer><\\/script>`;
  document.getElementById('app').innerHTML=portals.map(p=>`<div class="card"><div class="nm">${esc(p.name)} <span class="meta">:${p.port}</span></div><div class="meta">${esc((p.urls||[]).map(u=>u.url).join(' · '))}</div><code>${esc(tag)}</code><button onclick="navigator.clipboard.writeText(${JSON.stringify(tag)});this.textContent='skopiowano'">Kopiuj</button> <a href="${esc((p.urls||[])[0]?.url||'#')}" target="_blank">otwórz</a></div>`).join('');
 }).catch(e=>document.getElementById('app').textContent='błąd: '+e);
 </script></body></html>"""
