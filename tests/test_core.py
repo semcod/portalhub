@@ -49,6 +49,37 @@ def test_ui_contains_vms_section_and_control_route():
     assert "vmAction(" in server.INDEX_HTML
 
 
+def test_all_views_get_the_same_personauth_header():
+    for view in (server.INDEX_HTML, server.BOOT_HTML, server.INTEGRATIONS_HTML):
+        rendered = server.with_portal_header(view)
+        assert f"<body>{server.PORTAL_HEADER}" in rendered
+        assert rendered.count(server.PORTAL_HEADER) == 1
+
+
+def test_personauth_menu_keeps_upstream_links_and_order(monkeypatch):
+    import io
+    import json
+
+    paths = ["https://z.test", "https://a.test"]
+    menu = {
+        "schema": "wellmanifest.portal/menu/v1",
+        "generatedAt": "2026-12-18T00:00:00+00:00",
+        "health": {},
+        "portals": [
+            {"name": name, "kind": "ui", "urls": [{"label": "tls", "url": url}]}
+            for name, url in zip(("Zulu", "Alpha"), paths)
+        ],
+    }
+
+    def urlopen(url, timeout):
+        assert url == "https://personauth.com/api/v1/portal/menu"
+        assert timeout > 0
+        return io.BytesIO(json.dumps(menu).encode())
+
+    monkeypatch.setattr(server.urllib.request, "urlopen", urlopen)
+    assert server.personauth_menu() == menu
+
+
 def test_menu_state_shape(monkeypatch):
     server._cache.clear()
     monkeypatch.setattr(server, "portal_rows", lambda: [{
