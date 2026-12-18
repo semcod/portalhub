@@ -1235,6 +1235,26 @@ def menu_portals(rows: list[dict]) -> list[dict]:
     return portals
 
 
+PERSONAUTH_MENU_URL = "https://personauth.com/api/v1/portal/menu"
+PORTAL_HEADER = (
+    '<portal-menu inline data-layout="header" data-title="Portale PersonAuth"></portal-menu>'
+    '<script src="/portalmenu.js" defer></script>'
+)
+
+
+def personauth_menu() -> dict:
+    with urllib.request.urlopen(PERSONAUTH_MENU_URL, timeout=4.0) as response:
+        payload = json.loads(response.read(256 * 1024))
+    if (not isinstance(payload, dict) or payload.get("schema") != "wellmanifest.portal/menu/v1"
+            or not isinstance(payload.get("portals"), list)):
+        raise ValueError("Invalid PersonAuth menu")
+    return payload
+
+
+def with_portal_header(html: str) -> str:
+    return html.replace("<body>", "<body>" + PORTAL_HEADER, 1)
+
+
 def menu_state() -> dict:
     """Compact, cross-origin menu payload for portalmenu embeds."""
     rows = cached("portals", DISCOVERY_TTL, portal_rows)
@@ -1338,19 +1358,24 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(404, "text/plain", "portalmenu.js missing")
             return
         if self.path.startswith("/integrations"):
-            self._send(200, "text/html; charset=utf-8", INTEGRATIONS_HTML)
+            self._send(200, "text/html; charset=utf-8", with_portal_header(INTEGRATIONS_HTML))
             return
         if self.path.startswith("/api/portal/report"):
             self._send(200, "application/json", json.dumps(portal_report(), ensure_ascii=False))
             return
-        if self.path.startswith("/api/portal/menu"):
-            self._send(200, "application/json", json.dumps(menu_state(), ensure_ascii=False), cors=True)
+        if self.path.split("?", 1)[0] == "/api/portal/menu":
+            try:
+                payload = cached("personauth-menu", 300, personauth_menu)
+            except (OSError, ValueError):
+                self._send(503, "application/json", '{"error":"personauth_menu_unavailable"}', cors=True)
+                return
+            self._send(200, "application/json", json.dumps(payload, ensure_ascii=False), cors=True)
             return
         if self.path.startswith("/api/boot"):
             self._send(200, "application/json", json.dumps(bootcron.snapshot(), ensure_ascii=False))
             return
         if self.path.startswith("/boot"):
-            self._send(200, "text/html; charset=utf-8", BOOT_HTML)
+            self._send(200, "text/html; charset=utf-8", with_portal_header(BOOT_HTML))
             return
         if self.path.startswith("/api/menu"):
             self._send(200, "application/json", json.dumps(menu_state(), ensure_ascii=False), cors=True)
@@ -1439,7 +1464,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path in {"/favicon.ico"}:
             self._send(204, "image/x-icon", "")
             return
-        self._send(200, "text/html; charset=utf-8", INDEX_HTML)
+        self._send(200, "text/html; charset=utf-8", with_portal_header(INDEX_HTML))
 
     def _control_allowed(self) -> bool:
         """Destructive control stays on loopback (or a token)."""
