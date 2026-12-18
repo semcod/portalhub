@@ -1,0 +1,76 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-003",
+  "summary": "Prepare PortalHub 0.4.0 distribution",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-003/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "VERSION",
+    "pyproject.toml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "5f7ae6e21ebe212e7d6ab3022d2489ccf721c776",
+    "targetBranch": "main",
+    "outcome": "Build a new immutable distribution for the existing PersonAuth menu integration.",
+    "nonGoals": [
+      "Changes to menu behavior or authentication"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 30,
+    "budgets": {
+      "maxImplementationFiles": 5,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Keep the release version in sync with the Python distribution manifest.",
+      "components": [
+        {
+          "name": "release-metadata",
+          "paths": [
+            "project/ticket-003/**",
+            "TODO.md",
+            "project/TICKETS.md",
+            "VERSION",
+            "pyproject.toml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Keep the previous released wheel available and use its explicit version pin."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "uv build"
+        ],
+        "evidence": "Wheel and source distribution carry the same release metadata and reviewed menu."
+      }
+    ]
+  }
+}
