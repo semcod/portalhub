@@ -1,0 +1,182 @@
+{
+  "schema": "wellmanifest.dockuri/manifest/v1",
+  "app": "semcod-portalhub",
+  "version": "1.0.0",
+  "repository": "https://github.com/semcod/portalhub",
+  "authority": "catalog_only_no_execution_grant",
+  "grants_execution_authority": false,
+  "operations": [
+    {
+      "id": "resolve_portalhub_family",
+      "uri": "proc://semcod-portalhub/resolve-family/v1",
+      "description": "Resolve a portal or container name to its canonical service family.",
+      "effects": [
+        "pure"
+      ],
+      "runtimeRef": "src/portalhub/catalog.py:family",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    {
+      "id": "categorize_portalhub_service",
+      "uri": "proc://semcod-portalhub/categorize-service/v1",
+      "description": "Classify a discovered portal or service entry by kind, process, and container metadata.",
+      "effects": [
+        "pure"
+      ],
+      "runtimeRef": "src/portalhub/catalog.py:categorize",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "name"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "process": {
+            "type": "string"
+          },
+          "container": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "probe": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "port": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "parse_portalhub_cgroup_owner",
+      "uri": "proc://semcod-portalhub/parse-cgroup-owner/v1",
+      "description": "Parse systemd unit and scope ownership metadata from Linux /proc/<pid>/cgroup text.",
+      "effects": [
+        "pure"
+      ],
+      "runtimeRef": "src/portalhub/catalog.py:owner_from_cgroup",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "text"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "id": "resolve_portalhub_resource_priority",
+      "uri": "proc://semcod-portalhub/resolve-resource-priority/v1",
+      "description": "Resolve the effective importance priority for a systemd unit or service name.",
+      "effects": [
+        "pure"
+      ],
+      "runtimeRef": "src/portalhub/resources.py:priority_for",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "priorities": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "evaluate_portalhub_alerts",
+      "uri": "proc://semcod-portalhub/evaluate-alerts/v1",
+      "description": "Evaluate threshold-based host and memory alert triggers from a system snapshot.",
+      "effects": [
+        "pure"
+      ],
+      "runtimeRef": "src/portalhub/notify.py:evaluate",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "system"
+        ],
+        "properties": {
+          "system": {
+            "type": "object"
+          },
+          "cfg": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "extract_portalhub_alert_metric",
+      "uri": "proc://semcod-portalhub/extract-alert-metric/v1",
+      "description": "Extract the numeric metric value associated with a portalhub alert code.",
+      "effects": [
+        "pure"
+      ],
+      "runtimeRef": "src/portalhub/notify.py:metric_of",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "system",
+          "code"
+        ],
+        "properties": {
+          "system": {
+            "type": "object"
+          },
+          "code": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  ]
+}
