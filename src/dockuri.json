@@ -26,6 +26,10 @@
             "minLength": 1
           }
         }
+      },
+      "outputSchema": {
+        "type": "string",
+        "minLength": 1
       }
     },
     {
@@ -74,6 +78,18 @@
             ]
           }
         }
+      },
+      "outputSchema": {
+        "type": "string",
+        "enum": [
+          "tui",
+          "gui",
+          "ctl",
+          "tools",
+          "api",
+          "service",
+          "raw"
+        ]
       }
     },
     {
@@ -93,6 +109,44 @@
         "properties": {
           "text": {
             "type": "string"
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "unit",
+          "scope",
+          "cgroup"
+        ],
+        "properties": {
+          "unit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scope": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "system",
+              "user",
+              null
+            ]
+          },
+          "cgroup": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scopeUnit": {
+            "type": "string",
+            "minLength": 1
           }
         }
       }
@@ -123,6 +177,10 @@
             ]
           }
         }
+      },
+      "outputSchema": {
+        "type": "string",
+        "minLength": 1
       }
     },
     {
@@ -148,6 +206,68 @@
               "object",
               "null"
             ]
+          }
+        }
+      },
+      "outputSchema": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "title",
+            "detail",
+            "value",
+            "threshold",
+            "unit",
+            "severity",
+            "hysteresisPercent",
+            "band",
+            "speech"
+          ],
+          "properties": {
+            "code": {
+              "type": "string",
+              "enum": [
+                "swap-high",
+                "mem-low",
+                "disk-low",
+                "load-high",
+                "psi-memory"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "detail": {
+              "type": "string"
+            },
+            "value": {
+              "type": "number"
+            },
+            "threshold": {
+              "type": "number"
+            },
+            "unit": {
+              "type": "string"
+            },
+            "severity": {
+              "type": "string",
+              "enum": [
+                "bad",
+                "warn"
+              ]
+            },
+            "hysteresisPercent": {
+              "type": "number"
+            },
+            "band": {
+              "type": "number"
+            },
+            "speech": {
+              "type": "string"
+            }
           }
         }
       }
@@ -176,6 +296,12 @@
             "minLength": 1
           }
         }
+      },
+      "outputSchema": {
+        "type": [
+          "number",
+          "null"
+        ]
       }
     }
   ]
