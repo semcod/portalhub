@@ -96,6 +96,46 @@ def test_dockuri_manifest_structure_and_closed_schemas() -> None:
         assert input_schema["type"] == "object"
         assert input_schema["additionalProperties"] is False
         assert isinstance(input_schema["properties"], dict)
+        _assert_closed_schema(op["outputSchema"], f"{op_id}.outputSchema")
+
+
+def _assert_closed_schema(schema: object, path: str) -> None:
+    assert isinstance(schema, dict) and schema, path
+    if "const" in schema:
+        return
+    if "enum" in schema:
+        assert isinstance(schema["enum"], list) and schema["enum"], path
+        return
+    for kw in ("anyOf", "oneOf"):
+        if kw in schema:
+            branches = schema[kw]
+            assert isinstance(branches, list) and branches, path
+            for idx, branch in enumerate(branches):
+                _assert_closed_schema(branch, f"{path}.{kw}[{idx}]")
+            return
+    schema_type = schema.get("type")
+    if isinstance(schema_type, list):
+        assert schema_type and all(isinstance(item, str) and item for item in schema_type), path
+        return
+    assert isinstance(schema_type, str), path
+    if schema_type == "object":
+        additional = schema.get("additionalProperties")
+        assert additional is not None and additional is not True, path
+        if "properties" in schema:
+            assert additional is False, path
+            for key, value in schema["properties"].items():
+                _assert_closed_schema(value, f"{path}.properties.{key}")
+        else:
+            _assert_closed_schema(additional, f"{path}.additionalProperties")
+    elif schema_type == "array":
+        if "prefixItems" in schema:
+            assert isinstance(schema["prefixItems"], list), path
+            for idx, item in enumerate(schema["prefixItems"]):
+                _assert_closed_schema(item, f"{path}.prefixItems[{idx}]")
+        assert "items" in schema, path
+        _assert_closed_schema(schema["items"], f"{path}.items")
+    else:
+        assert schema_type in {"string", "integer", "number", "boolean", "null"}, path
 
 
 def test_runtime_refs_resolve_and_invoke_all_six_operations() -> None:
@@ -122,6 +162,7 @@ def test_runtime_refs_resolve_and_invoke_all_six_operations() -> None:
         "0::/user.slice/user-1000.slice/user@1000.service/app.slice/"
         "portalhub.service\n"
     )
+    assert set(owner.keys()) == {"unit", "scope", "cgroup"}
     assert owner["unit"] == "portalhub.service"
     assert owner["scope"] == "user"
 
@@ -146,6 +187,18 @@ def test_runtime_refs_resolve_and_invoke_all_six_operations() -> None:
     }
     alerts = by_id["evaluate_portalhub_alerts"](system, cfg)
     assert len(alerts) == 1
+    assert set(alerts[0].keys()) == {
+        "code",
+        "title",
+        "detail",
+        "value",
+        "threshold",
+        "unit",
+        "severity",
+        "hysteresisPercent",
+        "band",
+        "speech",
+    }
     assert alerts[0]["code"] == "swap-high"
 
     assert by_id["extract_portalhub_alert_metric"](system, "swap-high") == 95.0

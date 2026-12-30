@@ -1,0 +1,81 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-008",
+  "summary": "Close outputSchema contracts in src/dockuri.json for semcod/portalhub",
+  "workstream": "application",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-008/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "src/dockuri.json",
+    "tests/test_dockuri_manifest.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "bb400eae10f91afc06612a1ae1cdaf4952a856a6",
+    "targetBranch": "main",
+    "outcome": "Close all 6 missing outputSchema contracts in src/dockuri.json and add recursive closure plus exact-key assertions in tests/test_dockuri_manifest.py.",
+    "nonGoals": [
+      "Modifying src/portalhub/** runtime modules.",
+      "Granting execution, dispatch, auto-import, or production authority."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add closed outputSchema definitions matching runtime return shapes in src/dockuri.json and enforce recursive closure in tests/test_dockuri_manifest.py.",
+      "components": [
+        {
+          "name": "portalhub-dockuri-manifest",
+          "paths": [
+            "src/dockuri.json",
+            "tests/test_dockuri_manifest.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the merge commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "PYTHONDONTWRITEBYTECODE=1 python3 -B -m pytest -q -o addopts=\"\" tests/test_dockuri_manifest.py"
+        ],
+        "evidence": "All DockURI manifest closure and live-invocation tests pass with zero skips."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "PYTHONDONTWRITEBYTECODE=1 ./project/governance-check.sh"
+        ],
+        "evidence": "Governance gate reports GOV-PASS."
+      }
+    ]
+  }
+}
