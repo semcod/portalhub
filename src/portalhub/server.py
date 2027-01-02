@@ -14,9 +14,11 @@ import html
 import json
 import os
 import re
+import signal
 import socket
 import ssl
 import subprocess
+import tempfile
 import threading
 import time
 from collections import deque
@@ -824,18 +826,42 @@ def thumb_status(url: str) -> dict:
     }
 
 
+def _run_chrome(command: list[str], timeout: float = 25) -> int:
+    """Run Chrome and, on a timeout, stop its helper processes too.
+
+    A helper that outlives Chrome would write into the removed profile.
+    """
+    process = subprocess.Popen(
+        command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+    )
+    try:
+        return process.wait(timeout=timeout)
+    except BaseException:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()
+        raise
+
+
 def _capture_thumb(url: str) -> None:
     """Screenshot one URL with headless Chrome; bounded and never fatal."""
     key = thumb_key(url)
     try:
         THUMB_DIR.mkdir(parents=True, exist_ok=True)
         target = thumb_path(key)
-        done = subprocess.run(
-            ["google-chrome", "--headless=new", "--disable-gpu", "--no-sandbox",
-             "--hide-scrollbars", "--window-size=900,560", f"--screenshot={target}", url],
-            capture_output=True, timeout=25, check=False,
-        )
-        if done.returncode != 0 or not target.exists():
+        # Without its own profile, headless Chrome leaves a directory in
+        # ~/.cache/google-chrome-headless after every screenshot.
+        with tempfile.TemporaryDirectory(
+            prefix="portalhub-chrome-", ignore_cleanup_errors=True,
+        ) as profile:
+            returncode = _run_chrome([
+                "google-chrome", "--headless=new", "--disable-gpu", "--no-sandbox",
+                "--hide-scrollbars", "--window-size=900,560",
+                f"--user-data-dir={profile}", f"--screenshot={target}", url,
+            ])
+        if returncode != 0 or not target.exists():
             target.unlink(missing_ok=True)
     except (OSError, subprocess.SubprocessError):
         pass
