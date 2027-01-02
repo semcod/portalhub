@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import time
 from pathlib import Path
+
+import pytest
 
 from portalhub import server
 
@@ -94,3 +97,60 @@ def test_the_snapshot_reports_the_cache_and_prunes_at_most_once_per_interval(mon
     second = server.thumbs_snapshot(urls=[], capture=False)
     assert second["prune"] is None  # throttled, no second scan of the directory
     assert set(second["cache"]) >= {"files", "bytes", "megabytes", "retentionDays", "limitMegabytes"}
+
+def _fake_chrome(monkeypatch, tmp_path, script):
+    chrome = tmp_path / "bin" / "google-chrome"
+    chrome.parent.mkdir()
+    chrome.write_text("#!/bin/sh\n" + script)
+    chrome.chmod(0o755)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setenv("PATH", f"{chrome.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(server.tempfile, "tempdir", str(scratch))
+    monkeypatch.setattr(server, "THUMB_DIR", tmp_path / "thumbs")
+    return scratch
+
+
+FIND_ARGUMENTS = """
+for argument in "$@"; do case "$argument" in
+  --user-data-dir=*) profile="${argument#*=}";;
+  --screenshot=*) target="${argument#*=}";;
+esac; done
+"""
+
+
+def test_a_capture_uses_its_own_profile_and_leaves_nothing_behind(monkeypatch, tmp_path):
+    scratch = _fake_chrome(monkeypatch, tmp_path, FIND_ARGUMENTS + """
+test -d "$profile" || exit 1
+mkdir "$profile/Default"
+printf "%s" "$profile" > "$target"
+""")
+    url = "http://127.0.0.1:1/"
+    server._capture_thumb(url)
+    profile = Path(server.thumb_path(server.thumb_key(url)).read_text())
+    assert profile.parent == scratch
+    assert list(scratch.iterdir()) == []
+
+
+def test_a_failed_capture_leaves_no_profile_and_no_thumbnail(monkeypatch, tmp_path):
+    scratch = _fake_chrome(monkeypatch, tmp_path, FIND_ARGUMENTS + 'touch "$profile/x" "$target"; exit 1\n')
+    url = "http://127.0.0.1:1/"
+    server._capture_thumb(url)
+    assert not server.thumb_path(server.thumb_key(url)).exists()
+    assert list(scratch.iterdir()) == []
+
+
+def test_a_timeout_stops_the_helper_processes_too(tmp_path):
+    pid_file = tmp_path / "pid"
+    with pytest.raises(subprocess.TimeoutExpired):
+        server._run_chrome(["sh", "-c", f"sleep 60 & echo $! > {pid_file}; wait"], timeout=1)
+    helper = int(pid_file.read_text())
+    for _ in range(50):
+        try:
+            state = Path(f"/proc/{helper}/stat").read_text().rsplit(")", 1)[1].split()[0]
+        except OSError:
+            return
+        if state == "Z":
+            return
+        time.sleep(0.05)
+    raise AssertionError("the helper process is still running")
